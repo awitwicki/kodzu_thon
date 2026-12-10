@@ -3,5 +3,5 @@ the recorder (`services/message_store.py`) on its first database connection."""
 
 from pathlib import Path
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 MIGRATIONS_DIR = Path(__file__).parent / "migrations"

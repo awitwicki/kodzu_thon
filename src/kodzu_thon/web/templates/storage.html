@@ -1,0 +1,40 @@
+{% extends "layout.html" %}
+{% block title %}Storage - kodzuthon{% endblock %}
+{% block content %}
+<h1>Storage</h1>
+<p>Media table: {{ stats.table_bytes | human_size }} on disk, about {{ stats.blob_count | num }} files.</p>
+{% if error %}<p class="note">{{ error }}</p>{% endif %}
+{% if job %}
+<div class="card">
+  <strong>{{ "Media purge" if job.kind == "purge" else "Reclaim disk space" }}: {{ job.status }}</strong>
+  <div class="muted">Started {{ job.started_at | localtime }}{% if job.finished_at %}, finished {{ job.finished_at | localtime }}{% endif %}</div>
+  {% if job.kind == "purge" %}<div>{{ job.blobs | num }} files, {{ job.bytes | human_size }} removed, {{ job.messages | num }} messages marked purged</div>{% endif %}
+  {% if job.status == "running" %}<div class="muted">Running — reload the page to see progress.</div>{% endif %}
+  {% if job.error %}<div class="note">{{ job.error }}</div>{% endif %}
+</div>
+{% endif %}
+
+<h2>Purge media</h2>
+<form method="post" action="/storage/purge" class="card">
+  <input type="hidden" name="csrf_token" value="{{ session.csrf_token }}">
+  <p>Older than <input type="number" name="hours" min="1" max="87600" value="{{ hours }}"> hours</p>
+  <p><label><input type="checkbox" name="keep_deleted" value="1"{% if keep_deleted %} checked{% endif %}> Keep media of messages deleted in Telegram</label></p>
+  <p class="muted">Profile photos and media from edit history are always kept.</p>
+  <p><label><input type="checkbox" name="confirm" value="1" required> I understand the media is deleted permanently</label></p>
+  {% if estimated %}
+  <p>{% if estimate %}Would remove {{ estimate.blobs | num }} files, {{ estimate.bytes | human_size }}.{% else %}Estimate took too long; the purge itself is not affected.{% endif %}</p>
+  {% endif %}
+  {% if not rights.can_purge %}<p class="note">The web database role is read-only (WEB_DATABASE_URL), so media cannot be purged from here.</p>{% endif %}
+  <button type="submit" formaction="/storage/estimate" formnovalidate{% if not rights.can_purge or busy %} disabled{% endif %}>Estimate</button>
+  <button type="submit"{% if not rights.can_purge or busy %} disabled{% endif %}>Purge media</button>
+</form>
+
+<h2>Reclaim disk space</h2>
+<form method="post" action="/storage/vacuum" class="card">
+  <input type="hidden" name="csrf_token" value="{{ session.csrf_token }}">
+  <p>Deleting media does not shrink the database on disk. This rewrites the media table (VACUUM FULL) and returns the freed space. While it runs the table is locked: media does not load and the recorder buffers new messages.</p>
+  <p><label><input type="checkbox" name="confirm" value="1" required> I understand the media table is locked meanwhile</label></p>
+  {% if not rights.can_vacuum %}<p class="note">Only the owner of the media table can reclaim disk space.</p>{% endif %}
+  <button type="submit"{% if not rights.can_vacuum or busy %} disabled{% endif %}>Reclaim disk space</button>
+</form>
+{% endblock %}

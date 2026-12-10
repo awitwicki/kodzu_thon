@@ -109,7 +109,10 @@ UPDATE_MESSAGE_RAW = "UPDATE messages SET raw = $3::jsonb WHERE chat_id = $1 AND
 
 UPDATE_MESSAGE_EDITED = """
 UPDATE messages SET
-  text = $3, raw = $4::jsonb, media_type = $5, media_size = $6, media_meta = $7::jsonb,
+  text = $3, raw = $4::jsonb, media_type = $5, media_size = $6,
+  media_meta = CASE WHEN NOT $8::boolean AND media_meta->>'skipped' = 'purged'
+                    THEN jsonb_set(coalesce($7::jsonb, '{}'::jsonb), '{skipped}', '"purged"')
+                    ELSE $7::jsonb END,
   media_blob_id = CASE WHEN $8::boolean THEN NULL ELSE media_blob_id END,
   edited_at = $9, edit_count = edit_count + 1
 WHERE chat_id = $1 AND id = $2
@@ -133,6 +136,7 @@ SELECT_BLOB_ID = "SELECT id FROM blobs WHERE sha256 = $1"
 ATTACH_MESSAGE_BLOB = """
 UPDATE messages SET media_blob_id = $3
 WHERE chat_id = $1 AND id = $2 AND (media_meta->>'media_id')::bigint = $4
+  AND media_meta->>'skipped' IS DISTINCT FROM 'purged'
 """
 ATTACH_USER_PHOTO = "UPDATE users SET photo_blob_id = $2 WHERE id = $1 AND photo_id = $3"
 ATTACH_CHAT_PHOTO = "UPDATE chats SET photo_blob_id = $2 WHERE id = $1 AND photo_id = $3"
@@ -146,7 +150,7 @@ WHERE chat_id = $1 AND id = $2 AND (media_meta->>'media_id')::bigint = $3
 MESSAGE_MEDIA_IS_CURRENT = """
 SELECT 1 FROM messages
 WHERE chat_id = $1 AND id = $2 AND (media_meta->>'media_id')::bigint = $3
-  AND media_blob_id IS NOT NULL
+  AND (media_blob_id IS NOT NULL OR media_meta->>'skipped' = 'purged')
 """
 MISSING_MESSAGE_MEDIA = """
 SELECT chat_id, id, (media_meta->>'media_id')::bigint AS media_id, media_meta->>'mime' AS mime

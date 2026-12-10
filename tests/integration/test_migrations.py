@@ -9,7 +9,7 @@ pytestmark = pytest.mark.integration
 
 
 async def test_migrations_apply_and_are_idempotent(db):
-    assert await apply_migrations(db) == [1, 2, 3, 4, 5]
+    assert await apply_migrations(db) == [1, 2, 3, 4, 5, 6]
     assert await apply_migrations(db) == []
     tables = {
         r["table_name"]
@@ -61,7 +61,7 @@ async def test_forum_topics_migration_backfills_from_raw(db, tmp_path):
     await db.executemany(
         "INSERT INTO messages (chat_id, id, sent_at, raw) VALUES ($1, $2, now(), $3::jsonb)", rows
     )
-    assert await apply_migrations(db) == [2, 3, 4, 5]
+    assert await apply_migrations(db) == [2, 3, 4, 5, 6]
     topics = {
         (r["chat_id"], r["id"]): r["topic_id"]
         for r in await db.fetch("SELECT chat_id, id, topic_id FROM messages")
@@ -69,3 +69,14 @@ async def test_forum_topics_migration_backfills_from_raw(db, tmp_path):
     assert topics == {(-1, 1): 1, (-1, 2): 5, (-1, 3): 5, (-1, 4): 1, (-2, 1): None}
     forums = await db.fetch("SELECT id, is_forum FROM chats ORDER BY id")
     assert [(r["id"], r["is_forum"]) for r in forums] == [(-2, False), (-1, True)]
+
+
+async def test_blob_reference_indexes_exist(db):
+    await apply_migrations(db)
+    names = {r["indexname"] for r in await db.fetch("SELECT indexname FROM pg_indexes")}
+    assert {
+        "messages_media_blob_idx",
+        "message_edits_old_blob_idx",
+        "users_photo_blob_idx",
+        "chats_photo_blob_idx",
+    } <= names

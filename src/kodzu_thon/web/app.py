@@ -14,6 +14,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from kodzu_thon.db import SCHEMA_VERSION
 from kodzu_thon.web.config import WebSettings
+from kodzu_thon.web.maintenance import Maintenance
 from kodzu_thon.web.render import STATIC_DIR, build_env, render
 from kodzu_thon.web.repository import Repository
 from kodzu_thon.web.routes import ROUTERS
@@ -89,6 +90,7 @@ async def lifespan(app: FastAPI):
         await wait_for_schema(app.state.repo)
         yield
     finally:
+        await app.state.maintenance.stop()
         if owns_repo and app.state.repo is not None:
             await app.state.repo.close()
             app.state.repo = None
@@ -100,6 +102,7 @@ def create_app(settings: WebSettings, repo=None) -> FastAPI:
     app.state.repo = repo
     app.state.jinja = build_env(settings.timezone)
     app.state.last_sweep = None
+    app.state.maintenance = Maintenance()
     app.add_middleware(SecurityHeadersMiddleware, hsts=settings.cookie_secure)
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
     for router in ROUTERS:

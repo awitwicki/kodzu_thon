@@ -149,3 +149,28 @@ async def test_meta_defaults():
     assert await repo.schema_version() == SCHEMA_VERSION
     repo.ping_ok = False
     assert await repo.ping() is False
+
+
+async def test_fake_purge_keeps_deleted_recent_avatars_and_edit_history():
+    from tests.unit.web.fake_repo import seed_purge_scenario
+
+    repo = FakeRepository()
+    cutoff = seed_purge_scenario(repo)
+    assert await repo.estimate_purge(cutoff, True) == {"blobs": 2, "bytes": 7}
+    out = await repo.purge_media_batch(cutoff, True)
+    assert out["blobs"] == 2 and out["bytes"] == 7 and out["messages"] == 1
+    assert sorted(repo.blobs) == [2, 3, 4, 5]
+    m1 = await repo.get_message(-1, 1)
+    assert m1["media_blob_id"] is None and m1["media_meta"]["skipped"] == "purged"
+    assert (await repo.get_message(-1, 4))["media_blob_id"] == 2
+    assert (await repo.purge_media_batch(cutoff, True, after_id=out["last_id"]))["last_id"] is None
+
+
+async def test_fake_purge_without_keep_deleted_removes_deleted_media_too():
+    from tests.unit.web.fake_repo import seed_purge_scenario
+
+    repo = FakeRepository()
+    cutoff = seed_purge_scenario(repo)
+    out = await repo.purge_media_batch(cutoff, False)
+    assert out["blobs"] == 3 and out["messages"] == 3  # blobs 1, 2, 6; messages 1, 2, 4
+    assert sorted(repo.blobs) == [3, 4, 5]

@@ -189,3 +189,31 @@ async def test_migrations_run_by_store_on_first_connect(db, dsn):
     assert await db.fetchval("SELECT max(version) FROM schema_migrations") == SCHEMA_VERSION
     assert await db.fetchval("SELECT count(*) FROM messages") == 1
     assert await apply_migrations(db) == []
+
+
+async def test_purged_media_stays_purged_through_edits_and_late_blobs(db, dsn):
+    data = b"jpegbytes"
+    target = MessageTarget(GROUP_ID, 2, 1000)
+    base = rec(2, text="hi", media=make_photo_media(photo_id=1000))
+    await write(dsn, base, BlobRecord(target, hashlib.sha256(data).digest(), "image/jpeg", data))
+    # what the web /storage purge does to the message
+    await db.execute(
+        "UPDATE messages SET media_blob_id = NULL, media_meta = "
+        "jsonb_set(media_meta, '{skipped}', '\"purged\"') WHERE id = 2"
+    )
+    edited = dataclasses.replace(base, text="hi (edited)")
+    await write(
+        dsn,
+        EditRecord(message=edited, edited_at=NOW),
+        BlobRecord(target, hashlib.sha256(data).digest(), "image/jpeg", data),  # late download
+    )
+    row = await db.fetchrow("SELECT text, media_blob_id, media_meta FROM messages WHERE id = 2")
+    assert row["text"] == "hi (edited)"
+    assert row["media_blob_id"] is None
+    assert json.loads(row["media_meta"])["skipped"] == "purged"
+
+    store = await connected_store(dsn)
+    try:  # the fetcher must not download it again
+        assert await store.message_media_is_current(GROUP_ID, 2, 1000) is True
+    finally:
+        await store.stop()

@@ -140,6 +140,55 @@ MESSAGE_EDITS = (
     "FROM message_edits WHERE chat_id = $1 AND message_id = $2 ORDER BY edited_at, id"
 )
 GET_BLOB = "SELECT id, mime_type, size, data FROM blobs WHERE id = $1"
+PURGE_BATCH = 200
+PURGED_REASON = "purged"
+
+# $1 = cutoff, $2 = keep media of messages deleted in Telegram. A blob is purgeable when
+# nothing that must be kept still points at it (profile photos and edit history never go).
+_PURGEABLE = """
+b.created_at < $1
+AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.media_blob_id = b.id
+                AND (m.sent_at >= $1 OR ($2::boolean AND m.deleted_at IS NOT NULL)))
+AND NOT EXISTS (SELECT 1 FROM message_edits e WHERE e.old_media_blob_id = b.id)
+AND NOT EXISTS (SELECT 1 FROM users u WHERE u.photo_blob_id = b.id)
+AND NOT EXISTS (SELECT 1 FROM chats c WHERE c.photo_blob_id = b.id)
+"""
+MAINTENANCE_RIGHTS = """
+SELECT has_table_privilege('blobs', 'DELETE') AND has_table_privilege('messages', 'UPDATE')
+         AS can_purge,
+       pg_has_role(c.relowner, 'USAGE') AS can_vacuum
+FROM pg_class c WHERE c.oid = 'blobs'::regclass
+"""
+STORAGE_STATS = """
+SELECT pg_total_relation_size('blobs') AS table_bytes,
+       greatest(c.reltuples, 0)::bigint AS blob_count
+FROM pg_class c WHERE c.oid = 'blobs'::regclass
+"""
+ESTIMATE_PURGE = (
+    "SELECT count(*) AS blobs, coalesce(sum(b.size), 0)::bigint AS bytes "
+    f"FROM blobs b WHERE {_PURGEABLE}"
+)
+PURGE_CANDIDATES = (
+    f"SELECT b.id, b.size FROM blobs b WHERE b.id > $3 AND {_PURGEABLE} ORDER BY b.id LIMIT $4"
+)
+# The candidate list was read a moment ago; the recorder may have attached a fresh message to
+# one of these blobs, or a message may have been deleted, since. So the clear step repeats the
+# keep rules ($3 cutoff, $4 keep-deleted) and the delete step only takes blobs that nothing
+# references any more.
+PURGE_CLEAR_MESSAGES = """
+UPDATE messages SET media_blob_id = NULL,
+  media_meta = jsonb_set(coalesce(media_meta, '{}'::jsonb), '{skipped}', to_jsonb($2::text))
+WHERE media_blob_id = ANY($1::bigint[]) AND sent_at < $3
+  AND NOT ($4::boolean AND deleted_at IS NOT NULL)
+"""
+PURGE_DELETE_BLOBS = """
+DELETE FROM blobs b WHERE b.id = ANY($1::bigint[])
+AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.media_blob_id = b.id)
+AND NOT EXISTS (SELECT 1 FROM message_edits e WHERE e.old_media_blob_id = b.id)
+AND NOT EXISTS (SELECT 1 FROM users u WHERE u.photo_blob_id = b.id)
+AND NOT EXISTS (SELECT 1 FROM chats c WHERE c.photo_blob_id = b.id)
+RETURNING b.id, b.size
+"""
 PING = "SELECT 1"
 SCHEMA_VERSION_SQL = "SELECT max(version) FROM schema_migrations"
 
@@ -462,6 +511,60 @@ class Repository:
 
     async def get_blob(self, blob_id: int) -> dict | None:
         return await self._fetchrow(GET_BLOB, blob_id)
+
+    # ---- storage maintenance ---------------------------------------------
+
+    async def maintenance_rights(self) -> dict:
+        row = await self._fetchrow(MAINTENANCE_RIGHTS)
+        return {"can_purge": bool(row["can_purge"]), "can_vacuum": bool(row["can_vacuum"])}
+
+    async def storage_stats(self) -> dict:
+        row = await self._fetchrow(STORAGE_STATS)
+        return {"table_bytes": int(row["table_bytes"]), "blob_count": int(row["blob_count"])}
+
+    async def estimate_purge(self, cutoff: datetime, keep_deleted: bool) -> dict | None:
+        """What a purge would remove, or None when the query hit the statement timeout."""
+        try:
+            row = await self._fetchrow(ESTIMATE_PURGE, cutoff, keep_deleted)
+        except asyncpg.QueryCanceledError:
+            return None
+        return {"blobs": int(row["blobs"]), "bytes": int(row["bytes"])}
+
+    async def purge_media_batch(
+        self, cutoff: datetime, keep_deleted: bool, *, after_id: int = 0, limit: int = PURGE_BATCH
+    ) -> dict:
+        """Purge one batch of blobs with id > after_id. last_id None = nothing left. A batch
+        that lost a race with the recorder (a message attached to one of its blobs after
+        the candidates were read) rolls back and reports zero counts with its last id."""
+        async with self._pool.acquire() as conn:
+            try:
+                async with conn.transaction():
+                    await conn.execute("SET LOCAL statement_timeout = 0")
+                    rows = await conn.fetch(PURGE_CANDIDATES, cutoff, keep_deleted, after_id, limit)
+                    if not rows:
+                        return {"last_id": None, "blobs": 0, "bytes": 0, "messages": 0}
+                    ids = [r["id"] for r in rows]
+                    status = await conn.execute(
+                        PURGE_CLEAR_MESSAGES, ids, PURGED_REASON, cutoff, keep_deleted
+                    )
+                    removed = await conn.fetch(PURGE_DELETE_BLOBS, ids)
+            except asyncpg.ForeignKeyViolationError:
+                return {"last_id": ids[-1], "blobs": 0, "bytes": 0, "messages": 0}
+        tail = str(status).rsplit(" ", 1)[-1]
+        return {
+            "last_id": ids[-1],
+            "blobs": len(removed),
+            "bytes": sum(int(r["size"]) for r in removed),
+            "messages": int(tail) if tail.isdigit() else 0,
+        }
+
+    async def vacuum_blobs(self) -> None:
+        async with self._pool.acquire() as conn:
+            await conn.execute("SET statement_timeout = 0")
+            try:
+                await conn.execute("VACUUM FULL blobs")
+            finally:
+                await conn.execute("RESET statement_timeout")
 
     # ---- auth tables -----------------------------------------------------
 

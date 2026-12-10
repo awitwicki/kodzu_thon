@@ -1,7 +1,7 @@
 """In-memory stand-in for kodzu_thon.web.repository.Repository. Same method
 names, same dict shapes, simple Python filtering. Records calls for assertions."""
 
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -70,6 +70,9 @@ class FakeRepository:
         self.attempts: list[dict] = []
         self.totp_counter: int | None = None
         self.ping_ok = True
+        self.rights = {"can_purge": True, "can_vacuum": True}
+        self.estimate_timeout = False
+        self.vacuumed = 0
         self.version: int | None = SCHEMA_VERSION
         self.closed = False
         self.calls: list[tuple[str, dict]] = []
@@ -144,7 +147,13 @@ class FakeRepository:
         return edit
 
     def add_blob(self, **fields: Any) -> dict:
-        blob = {"id": 1, "mime_type": "image/jpeg", "size": 0, "data": b""}
+        blob = {
+            "id": 1,
+            "mime_type": "image/jpeg",
+            "size": 0,
+            "data": b"",
+            "created_at": NOW - timedelta(days=30),
+        }
         blob.update(fields)
         blob["size"] = blob["size"] or len(blob["data"])
         self.blobs[blob["id"]] = blob
@@ -405,6 +414,61 @@ class FakeRepository:
         self._record("get_blob", blob_id=blob_id)
         return self._copy(self.blobs.get(blob_id))
 
+    # ---- storage maintenance -------------------------------------------------
+
+    def _purgeable_ids(self, cutoff: datetime, keep_deleted: bool) -> list[int]:
+        kept = {c["photo_blob_id"] for c in self.chats.values()}
+        kept |= {u["photo_blob_id"] for u in self.users.values()}
+        kept |= {e["old_media_blob_id"] for es in self.edits.values() for e in es}
+        for m in self.messages:
+            if m.get("media_blob_id") is not None and (
+                m["sent_at"] >= cutoff or (keep_deleted and m.get("deleted_at") is not None)
+            ):
+                kept.add(m["media_blob_id"])
+        return sorted(
+            b["id"] for b in self.blobs.values() if b["created_at"] < cutoff and b["id"] not in kept
+        )
+
+    async def maintenance_rights(self) -> dict:
+        self._record("maintenance_rights")
+        return dict(self.rights)
+
+    async def storage_stats(self) -> dict:
+        self._record("storage_stats")
+        return {
+            "table_bytes": sum(b["size"] for b in self.blobs.values()),
+            "blob_count": len(self.blobs),
+        }
+
+    async def estimate_purge(self, cutoff: datetime, keep_deleted: bool) -> dict | None:
+        self._record("estimate_purge", cutoff=cutoff, keep_deleted=keep_deleted)
+        if self.estimate_timeout:
+            return None
+        ids = self._purgeable_ids(cutoff, keep_deleted)
+        return {"blobs": len(ids), "bytes": sum(self.blobs[i]["size"] for i in ids)}
+
+    async def purge_media_batch(
+        self, cutoff: datetime, keep_deleted: bool, *, after_id: int = 0, limit: int = 200
+    ) -> dict:
+        self._record("purge_media_batch", cutoff=cutoff, keep_deleted=keep_deleted, after_id=after_id)
+        ids = [i for i in self._purgeable_ids(cutoff, keep_deleted) if i > after_id][:limit]
+        if not ids:
+            return {"last_id": None, "blobs": 0, "bytes": 0, "messages": 0}
+        cleared = 0
+        for m in self.messages:
+            if m.get("media_blob_id") in ids:
+                m["media_blob_id"] = None
+                m["media_meta"] = {**(m.get("media_meta") or {}), "skipped": "purged"}
+                cleared += 1
+        size = sum(self.blobs[i]["size"] for i in ids)
+        for i in ids:
+            del self.blobs[i]
+        return {"last_id": ids[-1], "blobs": len(ids), "bytes": size, "messages": cleared}
+
+    async def vacuum_blobs(self) -> None:
+        self._record("vacuum_blobs")
+        self.vacuumed += 1
+
     # ---- auth tables -------------------------------------------------------
 
     async def get_session(self, token_hash: bytes) -> dict | None:
@@ -476,3 +540,21 @@ class FakeRepository:
 
     async def set_totp_counter(self, counter: int) -> None:
         self.totp_counter = counter
+
+
+def seed_purge_scenario(repo: FakeRepository) -> datetime:
+    """Six blobs (sizes 1..6) and the cutoff 24h before NOW. With keep_deleted: blobs 1 (old
+    message) and 6 (orphan) are purgeable; 2 is kept (deleted message, also shared with an old
+    live message), 3 (recent message), 4 (edit history) and 5 (chat avatar) are kept."""
+    old = NOW - timedelta(days=3)
+    for i in range(1, 7):
+        repo.add_blob(id=i, data=b"x" * i)
+    repo.add_chat(id=-1, title="C", type="supergroup", photo_blob_id=5)
+    repo.add_message(chat_id=-1, id=1, sent_at=old, media_type="photo", media_blob_id=1)
+    repo.add_message(
+        chat_id=-1, id=2, sent_at=old, deleted_at=NOW, media_type="photo", media_blob_id=2
+    )
+    repo.add_message(chat_id=-1, id=3, sent_at=NOW, media_type="photo", media_blob_id=3)
+    repo.add_message(chat_id=-1, id=4, sent_at=old, media_type="photo", media_blob_id=2)
+    repo.add_edit(-1, 1, old_media_blob_id=4)
+    return NOW - timedelta(hours=24)

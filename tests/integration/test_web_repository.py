@@ -1,4 +1,5 @@
 import hashlib
+import json
 from datetime import timedelta
 
 import asyncpg
@@ -344,3 +345,92 @@ async def test_schema_version_is_none_before_any_migration(db, dsn):
         assert await Repository(pool).schema_version() is None
     finally:
         await pool.close()
+
+
+async def seed_purge(db):
+    """Six blobs (sizes 1..6), same scenario as tests/unit/web/fake_repo.seed_purge_scenario."""
+    old = NOW - timedelta(days=3)
+    for i in range(1, 7):
+        await db.execute(
+            "INSERT INTO blobs (id, sha256, mime_type, size, data, created_at) "
+            "VALUES ($1, $2, 'image/jpeg', $3, $4, $5)",
+            i, hashlib.sha256(bytes([i])).digest(), i, b"x" * i, old,
+        )
+    await db.execute(
+        "INSERT INTO chats (id, type, title, photo_blob_id) VALUES (-1, 'supergroup', 'C', 5)"
+    )
+    rows = [  # id, sent_at, deleted_at, blob
+        (1, old, None, 1),
+        (2, old, NOW, 2),
+        (3, NOW, None, 3),
+        (4, old, None, 2),
+    ]
+    for mid, sent, deleted, blob in rows:
+        await db.execute(
+            "INSERT INTO messages (chat_id, id, sent_at, deleted_at, media_type, media_blob_id, "
+            "media_meta, raw) VALUES (-1, $1, $2, $3, 'photo', $4, '{\"media_id\": 1}', '{}')",
+            mid, sent, deleted, blob,
+        )
+    await db.execute(
+        "INSERT INTO message_edits (chat_id, message_id, edited_at, old_media_blob_id, old_raw) "
+        "VALUES (-1, 1, $1, 4, '{}')",
+        NOW,
+    )
+    return NOW - timedelta(hours=24)
+
+
+async def test_purge_media_keeps_what_must_be_kept(repo, db):
+    cutoff = await seed_purge(db)
+    assert await repo.maintenance_rights() == {"can_purge": True, "can_vacuum": True}
+    assert (await repo.storage_stats())["table_bytes"] > 0
+    assert await repo.estimate_purge(cutoff, True) == {"blobs": 2, "bytes": 7}
+
+    totals = {"blobs": 0, "bytes": 0, "messages": 0}
+    after = 0
+    while True:  # limit=1 walks the table batch by batch
+        out = await repo.purge_media_batch(cutoff, True, after_id=after, limit=1)
+        if out["last_id"] is None:
+            break
+        after = out["last_id"]
+        for k in totals:
+            totals[k] += out[k]
+    assert totals == {"blobs": 2, "bytes": 7, "messages": 1}
+
+    assert [r["id"] for r in await db.fetch("SELECT id FROM blobs ORDER BY id")] == [2, 3, 4, 5]
+    m1 = await db.fetchrow("SELECT media_blob_id, media_meta FROM messages WHERE id = 1")
+    assert m1["media_blob_id"] is None and json.loads(m1["media_meta"])["skipped"] == "purged"
+    assert await db.fetchval("SELECT media_blob_id FROM messages WHERE id = 4") == 2  # shared blob
+    assert await db.fetchval("SELECT media_blob_id FROM messages WHERE id = 2") == 2  # deleted msg
+
+
+async def test_purge_without_keep_deleted_takes_deleted_media(repo, db):
+    cutoff = await seed_purge(db)
+    out = await repo.purge_media_batch(cutoff, False)
+    assert out["blobs"] == 3 and out["messages"] == 3
+    assert [r["id"] for r in await db.fetch("SELECT id FROM blobs ORDER BY id")] == [3, 4, 5]
+
+
+async def test_vacuum_keeps_remaining_blobs(repo, db):
+    await seed_purge(db)
+    await repo.vacuum_blobs()
+    assert (await repo.get_blob(2))["data"] == b"xx"
+    assert await repo._fetchval("SHOW statement_timeout") == "10s"
+
+
+async def test_purge_sql_rechecks_keep_rules_after_candidates_were_read(repo, db):
+    """The recorder can attach a fresh message to a blob, or a message can be deleted, after
+    the candidate SELECT. The clear/delete statements must not trust the candidate list."""
+    from kodzu_thon.web import repository as r
+
+    cutoff = await seed_purge(db)
+    await db.execute("INSERT INTO blobs (id, sha256, mime_type, size, data, created_at) "
+                     "VALUES (7, $1, 'image/jpeg', 1, 'x', $2)", hashlib.sha256(b"7").digest(), NOW - timedelta(days=3))
+    await db.execute(
+        "INSERT INTO messages (chat_id, id, sent_at, media_type, media_blob_id, media_meta, raw) "
+        "VALUES (-1, 10, $1, 'photo', 7, '{\"media_id\": 1}', '{}')", NOW)  # fresh message
+    ids = [1, 2, 3, 7]  # 2 = deleted message's blob, 3 = recent message's blob, 7 = just attached
+    await db.execute(r.PURGE_CLEAR_MESSAGES, ids, "purged", cutoff, True)
+    deleted = await db.fetch(r.PURGE_DELETE_BLOBS, ids)
+    assert sorted(x["id"] for x in deleted) == [1]
+    for mid, blob in ((2, 2), (3, 3), (10, 7)):
+        assert await db.fetchval("SELECT media_blob_id FROM messages WHERE id = $1", mid) == blob

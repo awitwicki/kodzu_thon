@@ -192,6 +192,12 @@ staring at `.env`, since two different layers can each independently mangle the 
 Optional two-factor login: `docker-compose run --rm --no-deps kodzuthon.web python -m kodzu_thon.web totp-secret admin`
 prints `WEB_TOTP_SECRET=...` for `.env` and an `otpauth://` URI to scan with an authenticator app.
 
+The **Storage** page (`/storage`) purges stored media older than N hours (default 24; media of
+messages deleted in Telegram, profile photos and edit-history media are kept) and can run
+`VACUUM FULL blobs` to give the freed space back to the disk — that locks the media table while
+it runs. Both need a writable `WEB_DATABASE_URL` (the table owner for the vacuum); with the
+read-only `kodzuweb_ro` role the buttons are disabled.
+
 Environment variables (all read by the web container only):
 
 - `WEB_DATABASE_URL`: connection string (default: `DATABASE_URL`)

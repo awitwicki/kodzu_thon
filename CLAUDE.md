@@ -120,6 +120,16 @@ Design spec: `docs/superpowers/specs/2026-09-13-message-archive-design.md`.
   "member" is a user with at least one recorded message in the chat — there are no member
   lists in the archive. The layout is computed server-side and is deterministic; bots and the
   account owner are excluded in `repository.SHARED_MEMBERS`.
+- `/storage` purges stored media and hands the disk space back (`web/routes/storage.py`,
+  `web/maintenance.py`, `templates/storage.html`). The purge removes blobs older than N hours
+  (default 24) that no kept message points at; by default media of messages deleted in
+  Telegram is kept, and profile photos and edit-history media (`message_edits.old_media_blob_id`)
+  are always kept. Purged messages get `media_blob_id = NULL` and `media_meta.skipped =
+  'purged'`, so the recorder does not fetch them again (edits keep the marker, `MESSAGE_MEDIA_IS_CURRENT`
+  treats it as current, `ATTACH_MESSAGE_BLOB` refuses it). It runs as one background
+  asyncio job (state in memory, reload to see progress) and works only with a writable web role;
+  `VACUUM FULL blobs` is a separate button and needs the table owner. Migration 0006 indexes the
+  four FK columns that reference `blobs`; without them each deleted blob seq-scans `messages`.
 - The web service never migrates. On startup `web/app.py: wait_for_schema` polls until the
   recorder has brought the schema to `SCHEMA_VERSION` (logging why it is waiting), and gives
   up after 30 minutes; so both containers can be deployed together.

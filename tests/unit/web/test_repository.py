@@ -1,10 +1,11 @@
 from datetime import UTC, datetime
 
+import asyncpg
 import pytest
 
 from kodzu_thon.web import repository as repo_mod
 from kodzu_thon.web.repository import MessageFilters, Repository
-from tests.fakes import FakeConn, FakePool
+from tests.fakes import FakeConn, FakePool, fail_once
 
 NOW = datetime(2026, 9, 13, 12, 0, tzinfo=UTC)
 
@@ -348,3 +349,70 @@ async def test_shared_members_query():
     # hops between distinct (user, chat) pairs instead of reading every message
     assert "(sender_user_id, chat_id) > (p.sender_user_id, p.chat_id)" in sql
     assert "HAVING count(*) >= 2" in sql and "NOT u.is_bot AND NOT u.is_self" in sql
+
+
+async def test_purge_batch_clears_messages_then_deletes_in_one_transaction():
+    cands = [{"id": 5, "size": 10}, {"id": 9, "size": 30}]
+    conn = FakeConn(fetch_results=[cands, cands])
+    out = await make_repo(conn).purge_media_batch(NOW, True, after_id=3, limit=2)
+    assert conn.sqls() == [
+        "BEGIN",
+        "SET LOCAL statement_timeout = 0",
+        repo_mod.PURGE_CANDIDATES,
+        repo_mod.PURGE_CLEAR_MESSAGES,
+        repo_mod.PURGE_DELETE_BLOBS,
+        "COMMIT",
+    ]
+    assert conn.args_for(repo_mod.PURGE_CANDIDATES) == [(NOW, True, 3, 2)]
+    assert conn.args_for(repo_mod.PURGE_CLEAR_MESSAGES) == [([5, 9], "purged", NOW, True)]
+    assert out["last_id"] == 9 and out["blobs"] == 2 and out["bytes"] == 40
+
+
+async def test_purge_batch_with_no_candidates_reports_done():
+    conn = FakeConn(fetch_results=[[]])
+    out = await make_repo(conn).purge_media_batch(NOW, True)
+    assert out == {"last_id": None, "blobs": 0, "bytes": 0, "messages": 0}
+    assert repo_mod.PURGE_DELETE_BLOBS not in conn.sqls()
+
+
+async def test_purge_batch_skips_a_batch_that_races_with_the_recorder():
+    conn = FakeConn(
+        fetch_results=[[{"id": 5, "size": 10}], []],
+        fail_on=fail_once(repo_mod.PURGE_DELETE_BLOBS, asyncpg.ForeignKeyViolationError("fk")),
+    )
+    out = await make_repo(conn).purge_media_batch(NOW, True)
+    assert out == {"last_id": 5, "blobs": 0, "bytes": 0, "messages": 0}
+    assert conn.sqls()[-1] == "ROLLBACK"
+
+
+async def test_vacuum_lifts_and_restores_the_statement_timeout():
+    conn = FakeConn()
+    await make_repo(conn).vacuum_blobs()
+    assert conn.sqls() == ["SET statement_timeout = 0", "VACUUM FULL blobs", "RESET statement_timeout"]
+
+
+async def test_estimate_returns_none_on_statement_timeout():
+    def boom(sql, args):
+        return asyncpg.QueryCanceledError("timeout")
+
+    conn = FakeConn(fail_on=boom)
+    assert await make_repo(conn).estimate_purge(NOW, True) is None
+
+
+async def test_maintenance_rights_and_stats_pass_rows_through():
+    conn = FakeConn(
+        fetchrow_results=[
+            {"can_purge": True, "can_vacuum": False},
+            {"table_bytes": 7, "blob_count": 3},
+        ]
+    )
+    repo = make_repo(conn)
+    assert await repo.maintenance_rights() == {"can_purge": True, "can_vacuum": False}
+    assert await repo.storage_stats() == {"table_bytes": 7, "blob_count": 3}
+
+
+async def test_purge_batch_counts_only_blobs_the_delete_actually_removed():
+    cands = [{"id": 5, "size": 10}, {"id": 9, "size": 30}]
+    conn = FakeConn(fetch_results=[cands, [{"id": 5, "size": 10}]])  # 9 got re-referenced
+    out = await make_repo(conn).purge_media_batch(NOW, True)
+    assert out["last_id"] == 9 and out["blobs"] == 1 and out["bytes"] == 10
