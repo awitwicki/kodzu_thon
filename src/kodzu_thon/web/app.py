@@ -4,6 +4,7 @@ import asyncio
 import sys
 import traceback
 from contextlib import asynccontextmanager
+from zoneinfo import ZoneInfo
 
 import asyncpg
 from fastapi import FastAPI, Request
@@ -14,7 +15,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from kodzu_thon.db import SCHEMA_VERSION
 from kodzu_thon.web.config import WebSettings
-from kodzu_thon.web.maintenance import Maintenance
+from kodzu_thon.web.maintenance import Maintenance, nightly_purge_loop
 from kodzu_thon.web.render import STATIC_DIR, build_env, render
 from kodzu_thon.web.repository import Repository
 from kodzu_thon.web.routes import ROUTERS
@@ -78,6 +79,7 @@ async def wait_for_schema(
 async def lifespan(app: FastAPI):
     settings: WebSettings = app.state.settings
     owns_repo = app.state.repo is None
+    nightly: asyncio.Task | None = None
     if owns_repo:
         pool = await asyncpg.create_pool(
             settings.database_url,
@@ -88,8 +90,21 @@ async def lifespan(app: FastAPI):
         app.state.repo = Repository(pool)
     try:
         await wait_for_schema(app.state.repo)
+        if settings.auto_purge_at is not None:
+            nightly = asyncio.create_task(
+                nightly_purge_loop(
+                    app.state.maintenance,
+                    app.state.repo,
+                    settings.auto_purge_at,
+                    ZoneInfo(settings.timezone),
+                ),
+                name="nightly-purge",
+            )
         yield
     finally:
+        if nightly is not None:
+            nightly.cancel()
+            await asyncio.gather(nightly, return_exceptions=True)
         await app.state.maintenance.stop()
         if owns_repo and app.state.repo is not None:
             await app.state.repo.close()

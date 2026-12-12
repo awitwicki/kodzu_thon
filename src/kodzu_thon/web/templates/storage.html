@@ -6,7 +6,7 @@
 {% if error %}<p class="note">{{ error }}</p>{% endif %}
 {% if job %}
 <div class="card">
-  <strong>{{ "Media purge" if job.kind == "purge" else "Reclaim disk space" }}: {{ job.status }}</strong>
+  <strong>{{ "Media purge" if job.kind == "purge" else "Reclaim disk space" }}{% if job.scheduled %} (nightly){% endif %}: {{ job.status }}</strong>
   <div class="muted">Started {{ job.started_at | localtime }}{% if job.finished_at %}, finished {{ job.finished_at | localtime }}{% endif %}</div>
   {% if job.kind == "purge" %}<div>{{ job.blobs | num }} files, {{ job.bytes | human_size }} removed, {{ job.messages | num }} messages marked purged</div>{% endif %}
   {% if job.status == "running" %}<div class="muted">Running — reload the page to see progress.</div>{% endif %}
@@ -15,6 +15,7 @@
 {% endif %}
 
 <h2>Purge media</h2>
+<p class="muted">{% if auto_purge_at %}Runs automatically every night at {{ auto_purge_at.strftime("%H:%M") }} with the defaults: media older than {{ auto_purge_hours }} hours, media of deleted messages kept.{% else %}Automatic nightly purge is off (WEB_AUTO_PURGE_AT=off).{% endif %}</p>
 <form method="post" action="/storage/purge" class="card">
   <input type="hidden" name="csrf_token" value="{{ session.csrf_token }}">
   <p>Older than <input type="number" name="hours" min="1" max="87600" value="{{ hours }}"> hours</p>

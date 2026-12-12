@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse
 
 from kodzu_thon.web import auth
+from kodzu_thon.web.maintenance import AUTO_PURGE_HOURS
 from kodzu_thon.web.render import render
 from kodzu_thon.web.routes.common import RepoDep
 from kodzu_thon.web.security import CsrfDep, SessionDep, require_authed
@@ -52,6 +53,8 @@ async def page(
         stats=await repo.storage_stats(),
         rights=await repo.maintenance_rights(),
         job=maintenance.job,
+        auto_purge_at=request.app.state.settings.auto_purge_at,
+        auto_purge_hours=AUTO_PURGE_HOURS,
         busy=maintenance.running,
         hours=hours,
         keep_deleted=keep_deleted,

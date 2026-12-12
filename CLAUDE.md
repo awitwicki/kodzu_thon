@@ -130,6 +130,9 @@ Design spec: `docs/superpowers/specs/2026-09-13-message-archive-design.md`.
   asyncio job (state in memory, reload to see progress) and works only with a writable web role;
   `VACUUM FULL blobs` is a separate button and needs the table owner. Migration 0006 indexes the
   four FK columns that reference `blobs`; without them each deleted blob seq-scans `messages`.
+  The same purge runs nightly at `WEB_AUTO_PURGE_AT` (local `HH:MM`, default `04:00`, `off`
+  disables) via `maintenance.nightly_purge_loop`, started in the web lifespan; it uses the page
+  defaults, is skipped (stderr log) without rights or while another job runs, and never vacuums.
 - The web service never migrates. On startup `web/app.py: wait_for_schema` polls until the
   recorder has brought the schema to `SCHEMA_VERSION` (logging why it is waiting), and gives
   up after 30 minutes; so both containers can be deployed together.

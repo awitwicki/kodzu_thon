@@ -198,6 +198,10 @@ messages deleted in Telegram, profile photos and edit-history media are kept) an
 it runs. Both need a writable `WEB_DATABASE_URL` (the table owner for the vacuum); with the
 read-only `kodzuweb_ro` role the buttons are disabled.
 
+The same purge also runs by itself every night (`WEB_AUTO_PURGE_AT`, default `04:00`) with the
+defaults above. It never runs `VACUUM FULL`: space freed by a nightly purge is reused by new
+media, so the table stops growing; press "Reclaim disk space" once after the first big purge.
+
 Environment variables (all read by the web container only):
 
 - `WEB_DATABASE_URL`: connection string (default: `DATABASE_URL`)
@@ -205,6 +209,8 @@ Environment variables (all read by the web container only):
 - `WEB_TOTP_SECRET`: base32 secret; empty disables the second factor
 - `WEB_COOKIE_SECURE`: `true` behind TLS (also enables HSTS); default `false` for plain LAN use
 - `WEB_TIMEZONE`: display timezone (default `Europe/Warsaw`)
+- `WEB_AUTO_PURGE_AT`: local time (`HH:MM`, in `WEB_TIMEZONE`) of the nightly media purge;
+  default `04:00`, `off` disables it
 - `WEB_FORWARDED_ALLOW_IPS`: set to your reverse proxy's IP to trust `X-Forwarded-For` from it
 - `WEB_PORT`: host port published by docker-compose (default `8080`)
 

@@ -1,4 +1,5 @@
 import asyncio
+import dataclasses
 
 import pytest
 
@@ -141,3 +142,9 @@ async def test_anonymous_session_with_a_valid_csrf_token_is_refused(
     r = await client.post(path, data={"csrf_token": token_, **data})
     assert r.status_code == 303 and r.headers["location"] == "/login"
     assert app.state.maintenance.job is None and len(fake_repo.blobs) == 6
+
+
+async def test_page_says_when_the_automatic_purge_runs(authed_client, app):
+    assert "Runs automatically every night at 04:00" in (await authed_client.get("/storage")).text
+    app.state.settings = dataclasses.replace(app.state.settings, auto_purge_at=None)
+    assert "Automatic nightly purge is off" in (await authed_client.get("/storage")).text

@@ -1,11 +1,31 @@
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import time
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 
 class WebConfigError(Exception):
     pass
+
+
+DEFAULT_AUTO_PURGE_AT = time(4, 0)
+
+
+def _auto_purge_at(raw: str | None) -> time | None:
+    """WEB_AUTO_PURGE_AT: unset or blank = 04:00, `off` = never, else local HH:MM."""
+    value = (raw or "").strip().lower()
+    if not value:
+        return DEFAULT_AUTO_PURGE_AT
+    if value == "off":
+        return None
+    try:
+        hour, minute = value.split(":")
+        return time(int(hour), int(minute))
+    except ValueError:
+        raise WebConfigError(
+            f"WEB_AUTO_PURGE_AT must be HH:MM or 'off', got {raw!r}"
+        ) from None
 
 
 def _as_bool(value: str | None) -> bool:
@@ -23,6 +43,7 @@ class WebSettings:
     forwarded_allow_ips: str | None = None
     host: str = "0.0.0.0"
     port: int = 8080
+    auto_purge_at: time | None = DEFAULT_AUTO_PURGE_AT  # local time, None = off
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> "WebSettings":
@@ -56,4 +77,5 @@ class WebSettings:
             cookie_secure=_as_bool(env.get("WEB_COOKIE_SECURE")),
             timezone=timezone,
             forwarded_allow_ips=env.get("WEB_FORWARDED_ALLOW_IPS") or None,
+            auto_purge_at=_auto_purge_at(env.get("WEB_AUTO_PURGE_AT")),
         )

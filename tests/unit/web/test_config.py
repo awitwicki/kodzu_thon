@@ -91,3 +91,27 @@ def test_from_env_defaults_to_os_environ(monkeypatch):
     for k, v in base_env().items():
         monkeypatch.setenv(k, v)
     assert WebSettings.from_env().admin_user == "admin"
+
+
+def test_auto_purge_defaults_to_four_in_the_morning():
+    from datetime import time
+
+    assert WebSettings.from_env(base_env()).auto_purge_at == time(4, 0)
+    assert WebSettings.from_env(base_env(WEB_AUTO_PURGE_AT="")).auto_purge_at == time(4, 0)
+
+
+@pytest.mark.parametrize("raw", ["off", "OFF", " off "])
+def test_auto_purge_can_be_switched_off(raw):
+    assert WebSettings.from_env(base_env(WEB_AUTO_PURGE_AT=raw)).auto_purge_at is None
+
+
+def test_auto_purge_time_is_parsed():
+    from datetime import time
+
+    assert WebSettings.from_env(base_env(WEB_AUTO_PURGE_AT="02:30")).auto_purge_at == time(2, 30)
+
+
+@pytest.mark.parametrize("raw", ["25:00", "4", "night", "04:60", "-1:00"])
+def test_auto_purge_rejects_garbage(raw):
+    with pytest.raises(WebConfigError, match="WEB_AUTO_PURGE_AT"):
+        WebSettings.from_env(base_env(WEB_AUTO_PURGE_AT=raw))
