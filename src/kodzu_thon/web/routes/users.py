@@ -5,6 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter, HTTPException, Path, Request
 
 from kodzu_thon.web.render import render
+from kodzu_thon.web.routes import common
 from kodzu_thon.web.routes.common import (
     KeysetDep,
     LimitDep,
@@ -34,7 +35,7 @@ async def user_profile(
         raise HTTPException(status_code=404)
     history = await repo.user_name_history(user_id)
     chats = await repo.user_chats(user_id)
-    chat_options = await repo.list_chats()
+    chat_options = await common.chat_options(repo)
     rows = await repo.user_messages(user_id, before=keyset, limit=limit, filters=filters)
     page, last = paginate(rows, limit)
     next_url = (

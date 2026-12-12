@@ -11,9 +11,23 @@ from kodzu_thon.web import auth
 
 COOKIE_NAME = "kodzuthon_session"
 CSP = (
-    "default-src 'self'; script-src 'none'; img-src 'self'; media-src 'self'; "
+    "default-src 'self'; script-src {script_src}; img-src 'self'; media-src 'self'; "
     "style-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'"
 )
+
+
+def csp_nonce(request: Request) -> str:
+    """The nonce a page's <script> tag must carry. Asking for it is what allows scripts on
+    that response at all: a response nobody asked a nonce for is sent with script-src 'none'.
+    A nonce rather than 'self', because /media serves files other people uploaded."""
+    nonce = getattr(request.state, "csp_nonce", None)
+    if nonce is None:
+        nonce = request.state.csp_nonce = secrets.token_urlsafe(16)
+    return nonce
+
+
+def content_security_policy(nonce: str | None) -> str:
+    return CSP.format(script_src=f"'nonce-{nonce}'" if nonce else "'none'")
 
 
 class NotAuthenticated(Exception):
@@ -35,9 +49,10 @@ def user_agent(request: Request) -> str | None:
     return ua[:500] if ua else None
 
 
-def apply_security_headers(response: Response, *, hsts: bool) -> None:
+def apply_security_headers(response: Response, *, hsts: bool, nonce: str | None = None) -> None:
+    """`nonce`: the one handed out for this response by csp_nonce, if any."""
     headers = response.headers
-    headers["Content-Security-Policy"] = CSP
+    headers["Content-Security-Policy"] = content_security_policy(nonce)
     headers["X-Content-Type-Options"] = "nosniff"
     headers["X-Frame-Options"] = "DENY"
     headers["Referrer-Policy"] = "no-referrer"
@@ -55,7 +70,9 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
 
     async def dispatch(self, request, call_next):
         response = await call_next(request)
-        apply_security_headers(response, hsts=self.hsts)
+        apply_security_headers(
+            response, hsts=self.hsts, nonce=getattr(request.state, "csp_nonce", None)
+        )
         return response
 
 

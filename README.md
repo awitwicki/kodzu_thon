@@ -136,7 +136,7 @@ Design: `docs/superpowers/specs/2026-09-13-message-archive-design.md`.
 A separate container that lets one admin browse the archive: chats, timelines with deleted
 and edited markers and filters, message permalinks with edit history and raw JSON, user
 profiles with name history, a global deleted feed, search, and stored media. Server-rendered,
-no JavaScript, strict CSP; single admin with argon2id password, optional TOTP, server-side
+strict CSP (the only script is the chat picker of the filter form, allowed by nonce); single admin with argon2id password, optional TOTP, server-side
 sessions, CSRF tokens and login rate limiting.
 
 ### Setup

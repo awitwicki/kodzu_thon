@@ -26,6 +26,14 @@ def get_repo(request: Request) -> Repository:
 RepoDep = Annotated[Repository, Depends(get_repo)]
 
 
+async def chat_options(repo: Repository) -> list[dict]:
+    """Chats for the filter form's picker, by title; the untitled ones (shown by id) last."""
+    chats = await repo.list_chats()
+    return sorted(
+        chats, key=lambda c: (not c["title"], (c["title"] or str(c["id"])).casefold(), c["id"])
+    )
+
+
 def _parse_int(name: str, raw: str | None, *, ge: int | None = None) -> int | None:
     """Query(...) alone 422s a blank value (e.g. `from=`) instead of treating it as
     absent, but the filter form always submits every field, blank ones included."""

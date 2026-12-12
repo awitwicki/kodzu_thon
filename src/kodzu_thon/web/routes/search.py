@@ -3,6 +3,7 @@
 from fastapi import APIRouter, HTTPException, Request
 
 from kodzu_thon.web.render import render
+from kodzu_thon.web.routes import common
 from kodzu_thon.web.routes.common import (
     KeysetDep,
     LimitDep,
@@ -28,7 +29,7 @@ async def search(
 ):
     if not filters.q:
         raise HTTPException(status_code=422, detail="q is required")
-    chat_options = await repo.list_chats()
+    chat_options = await common.chat_options(repo)
     rows = await repo.search_messages(before=keyset, limit=limit, filters=filters)
     page, last = paginate(rows, limit)
     next_url = (

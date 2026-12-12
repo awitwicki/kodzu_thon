@@ -99,7 +99,12 @@ Design spec: `docs/superpowers/specs/2026-09-13-message-archive-design.md`.
   (cookie, CSRF, `require_authed` dependency, security headers) implement the OWASP controls
   from the design spec §6. Every route except `/login`, `/login/totp`, `/healthz` and `/static`
   requires an authed session.
-- Templates are Jinja2 with autoescape; there is no JavaScript (`script-src 'none'`). Text is
+- Templates are Jinja2 with autoescape. The only JavaScript is `static/chat-picker.js`, which
+  turns the filter form's chat `<select data-picker>` into a type-to-filter list (the plain
+  select works without it; `routes/common.py: chat_options` sorts it by title). The CSP is
+  `script-src 'none'` unless a template calls `csp_nonce()` for its `<script nonce>` tag
+  (`security.csp_nonce`); then that response allows only that nonce. Never `'self'`: `/media`
+  serves uploaded files. Inline styles stay forbidden, so scripts style through classes. Text is
   rendered through `web/textfmt.py` (escape, `http(s)`-only linkify, `nl2br`).
 - The `edited (n)` badge in a chat timeline links to the message's permalink page
   (`/chats/{id}/messages/{id}`), where the full edit history and raw JSON actually render —

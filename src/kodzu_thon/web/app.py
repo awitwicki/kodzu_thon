@@ -154,5 +154,9 @@ def _register_error_handlers(app: FastAPI) -> None:
             request, "error.html", status=500, status_code=500, message="Internal error"
         )
         # This handler runs outside the middleware stack, so add the headers here too.
-        apply_security_headers(response, hsts=request.app.state.settings.cookie_secure)
+        apply_security_headers(
+            response,
+            hsts=request.app.state.settings.cookie_secure,
+            nonce=getattr(request.state, "csp_nonce", None),
+        )
         return response

@@ -1,3 +1,4 @@
+import re
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -373,3 +374,33 @@ async def test_graph_page_empty_and_requires_login(authed_client, fake_repo):
     assert "Nobody has written in more than one recorded chat yet." in body and "<svg" not in body
     authed_client.cookies.clear()
     assert (await authed_client.get("/graph", follow_redirects=False)).status_code == 303
+
+
+async def test_chat_picker_lists_chats_alphabetically_untitled_last(authed_client, fake_repo):
+    seed(fake_repo)
+    fake_repo.add_chat(id=-400, title="alpha", type="group")
+    fake_repo.add_chat(id=-500, title=None, type="group")
+    fake_repo.add_chat(id=-600, title="Żuk", type="group")
+    body = (await authed_client.get("/changes")).text
+    assert '<select name="chat" data-picker>' in body
+    values = re.findall(r'<option value="([^"]*)"', body)
+    assert values == ["", "-400", "-100", "-200", "-600", "-500"]
+
+
+async def test_chat_picker_script_is_allowed_by_a_per_response_nonce(authed_client, fake_repo):
+    seed(fake_repo)
+    nonces = []
+    for _ in range(2):
+        r = await authed_client.get("/changes")
+        nonce = re.search(r'<script nonce="([^"]+)" src="/static/chat-picker.js" defer>', r.text)
+        assert nonce and len(nonce[1]) >= 16
+        assert f"script-src 'nonce-{nonce[1]}';" in r.headers["content-security-policy"]
+        nonces.append(nonce[1])
+    assert nonces[0] != nonces[1]
+
+
+async def test_pages_without_a_script_still_forbid_all_scripts(authed_client, fake_repo):
+    seed(fake_repo)
+    r = await authed_client.get("/")
+    assert "<script" not in r.text
+    assert "script-src 'none';" in r.headers["content-security-policy"]

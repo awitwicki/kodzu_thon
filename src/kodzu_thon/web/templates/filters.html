@@ -4,12 +4,15 @@
   <label>Text<input type="search" name="q" maxlength="200" value="{{ filters.q or '' }}"></label>
   <label>From user id<input type="number" name="from" min="1" value="{{ filters.sender_id or '' }}"></label>
   {% if chat_options is defined %}
-  <label>Chat<select name="chat">
+  {# static/chat-picker.js turns this select into a type-to-filter list; without it the
+     plain select still works. #}
+  <label>Chat<select name="chat" data-picker>
     <option value="">All chats</option>
     {% for c in chat_options %}
     <option value="{{ c.id }}"{% if filters.chat_id == c.id %} selected{% endif %}>{{ c.title or c.id }}</option>
     {% endfor %}
   </select></label>
+  <script nonce="{{ csp_nonce() }}" src="/static/chat-picker.js" defer></script>
   {% endif %}
   {% if not compact %}
   <label>Since (clear for all time)<input type="date" name="since" value="{{ filters.since.date().isoformat() if filters.since else '' }}"></label>

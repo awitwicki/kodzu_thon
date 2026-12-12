@@ -17,6 +17,9 @@ def test_apply_security_headers_marks_html_no_store():
     html = Response(content="<p>x</p>", media_type="text/html")
     apply_security_headers(html, hsts=False)
     assert html.headers["cache-control"] == "no-store"
+    assert "script-src 'none';" in html.headers["content-security-policy"]
+    apply_security_headers(html, hsts=False, nonce="abc")
+    assert "script-src 'nonce-abc';" in html.headers["content-security-policy"]
     plain = Response(content="x", media_type="text/plain")
     apply_security_headers(plain, hsts=True)
     assert "cache-control" not in plain.headers

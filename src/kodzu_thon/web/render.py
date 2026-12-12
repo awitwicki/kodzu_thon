@@ -1,5 +1,6 @@
 """Jinja environment and the one HTML rendering helper."""
 
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -7,6 +8,7 @@ from fastapi import Request
 from fastapi.responses import HTMLResponse
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
+from kodzu_thon.web.security import csp_nonce
 from kodzu_thon.web.textfmt import (
     display_name,
     format_text,
@@ -50,5 +52,7 @@ def render(
     context.setdefault("q", None)
     context.setdefault("query", dict(request.query_params))
     context.setdefault("path", request.url.path)
+    # Called by a template only where it emits a <script>; see security.csp_nonce.
+    context.setdefault("csp_nonce", partial(csp_nonce, request))
     html = env.get_template(template).render(**context)
     return HTMLResponse(html, status_code=status, headers=headers)

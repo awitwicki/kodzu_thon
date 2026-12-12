@@ -9,6 +9,7 @@ from fastapi import APIRouter, HTTPException, Path, Query, Request
 from fastapi.responses import RedirectResponse
 
 from kodzu_thon.web.render import render
+from kodzu_thon.web.routes import common
 from kodzu_thon.web.routes.common import (
     FiltersDep,
     KeysetDep,
@@ -65,7 +66,7 @@ async def changes_feed(
     show: Literal["deleted", "edited"] = "deleted",
 ):
     """Messages that were deleted or edited, across all chats, newest change first."""
-    chat_options = await repo.list_chats()
+    chat_options = await common.chat_options(repo)
     fetch, changed_at = {
         "deleted": (repo.deleted_messages, "deleted_at"),
         "edited": (repo.edited_messages, "edited_at"),
