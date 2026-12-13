@@ -63,18 +63,19 @@ button[type=submit] { background: var(--accent); color: #0d1520; border-color: v
 /* Feed pages: messages on the left, filters (and the chat's chart) in a column beside them,
    so nothing above the first message grows with the number of controls. */
 .split { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 0 20px;
-         grid-template-areas: "feed filters" "feed chart" "feed ."; align-items: start; }
+         grid-template-areas: "feed filters" "feed chart" "feed danger" "feed ."; align-items: start; }
 .split .feed { grid-area: feed; min-width: 0; }
 .split .feed h1 { margin-top: 0; }
 .side-filters { grid-area: filters; }
 .side-chart { grid-area: chart; }
-.side-filters, .side-chart { background: var(--card); border: 1px solid var(--line);
+.side-danger { grid-area: danger; }
+.side-filters, .side-chart, .side-danger { background: var(--card); border: 1px solid var(--line);
                              border-radius: 8px; padding: 12px; margin-bottom: 12px; }
 .side-filters .filters { flex-direction: column; align-items: stretch; margin: 0; }
 .side-filters .filters input:not([type=checkbox]), .side-filters .filters select { width: 100%; }
 @media (max-width: 900px) {
   /* Narrow screens: filters, then messages, and the chart last so it never pushes them down. */
-  .split { grid-template-columns: minmax(0, 1fr); grid-template-areas: "filters" "feed" "chart"; }
+  .split { grid-template-columns: minmax(0, 1fr); grid-template-areas: "filters" "feed" "chart" "danger"; }
   .side-filters .filters { flex-direction: row; align-items: end; }
   .side-filters .filters input:not([type=checkbox]), .side-filters .filters select { width: auto; }
 }

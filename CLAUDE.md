@@ -56,9 +56,11 @@ incoming group message (via `handlers/autoresponder.py`) with chat/user tags. No
 
 ### Message recorder (`handlers/recorder.py`, `services/message_store.py`)
 
-With `DATABASE_URL` set, every message, edit and deletion from groups, supergroups and
-channels is written to PostgreSQL (private chats never are; the bot's own commands are
-skipped via each handler module's `COMMAND_PATTERNS`). Flow:
+With `DATABASE_URL` set, every message, edit and deletion from groups, supergroups,
+channels and private chats is written to PostgreSQL (the bot's own commands are skipped via
+each handler module's `COMMAND_PATTERNS`). Messages sent by bots, and whole private chats
+with a bot, are skipped unless `RECORD_BOT_MESSAGES=true`; `RECORD_PRIVATE_CHATS=false`
+turns private chats off (`handlers/recorder.py: _recordable`). Flow:
 
 - `handlers/recorder.py` → `services/message_extract.py` (pure Telethon → dataclass) →
   `MessageStore.enqueue` (bounded `asyncio.Queue`) → background writer task → asyncpg.
@@ -79,8 +81,13 @@ skipped via each handler module's `COMMAND_PATTERNS`). Flow:
   titles live in `forum_topics`, kept current by `services/forum_topics.py: TopicTracker`
   (fetches all topics on the first message from a forum chat per process, then new ones;
   topic create/edit service messages arrive via an `events.Raw` handler in the recorder).
-- Chat ids are Telethon marked ids. Deletions in basic groups arrive without a chat id and
-  are matched by message id across chats of type `group`.
+- Chat ids are Telethon marked ids. A private chat is a `chats` row of type `private` whose
+  id is the other person's user id and whose title is their name (migration 0007 widened the
+  type check). Deletions in basic groups and private chats arrive without a chat id and are
+  matched by message id across chats of type `group` and `private` (they share the
+  account's one message id sequence).
+- Private chats keep one day of history. The trimming is done by the web service's nightly
+  purge, not by the recorder: see `/storage` below.
 - If PostgreSQL is down the queue buffers (10 000 events, 256 MiB of blobs) and the bot
   keeps running; the oldest events are dropped with a stderr log when the buffer fills.
 
@@ -116,7 +123,10 @@ Design spec: `docs/superpowers/specs/2026-09-13-message-archive-design.md`.
 - Defaults live in `web/routes/common.py: filters_dependency`: pages with a "Since" input
   (chat timeline, search, user profile) show the last 30 days when `since` is absent from the
   URL, and a blank `since=` means all time; the chat timeline also hides bots unless the URL
-  says `nobots=0` (the form sends a hidden `nobots=0` ahead of the checkbox). Web unit tests
+  says `nobots=0` (the form sends a hidden `nobots=0` ahead of the checkbox), and so does
+  `/changes`: every page that shows the "hide messages from bots" box has it ticked by
+  default. `/changes` narrows by chat kind with one checkbox per `repository.CHAT_KINDS`
+  entry (chats, channels, private); none or all ticked means no filter. Web unit tests
   therefore pin the clock to the fixtures' `NOW` (`tests/unit/web/conftest.py: pinned_clock`).
 - The chat page's activity chart (`web/chart.py`, `templates/activity_chart.html`) is inline
   SVG styled only through CSS classes and presentation attributes, since the CSP forbids
@@ -124,7 +134,7 @@ Design spec: `docs/superpowers/specs/2026-09-13-message-archive-design.md`.
 - `/graph` draws chats and the people they share (`web/graph.py`, `templates/graph.html`). A
   "member" is a user with at least one recorded message in the chat — there are no member
   lists in the archive. The layout is computed server-side and is deterministic; bots and the
-  account owner are excluded in `repository.SHARED_MEMBERS`.
+  account owner are excluded in `repository.SHARED_MEMBERS`, and so are private chats.
 - `/storage` purges stored media and hands the disk space back (`web/routes/storage.py`,
   `web/maintenance.py`, `templates/storage.html`). The purge removes blobs older than N hours
   (default 24) that no kept message points at; by default media of messages deleted in
@@ -138,6 +148,18 @@ Design spec: `docs/superpowers/specs/2026-09-13-message-archive-design.md`.
   The same purge runs nightly at `WEB_AUTO_PURGE_AT` (local `HH:MM`, default `04:00`, `off`
   disables) via `maintenance.nightly_purge_loop`, started in the web lifespan; it uses the page
   defaults, is skipped (stderr log) without rights or while another job runs, and never vacuums.
+  The nightly run (only it, never the page's button) first trims private chats:
+  `repository.PURGE_PRIVATE_HISTORY` deletes private messages older than
+  `maintenance.PRIVATE_HISTORY_HOURS` (24) that were neither deleted in Telegram nor edited;
+  the media purge that follows then finds their media unreferenced. It needs `DELETE` on
+  `messages` (`maintenance_rights()["can_delete_messages"]`), else that step is skipped.
+- The page also shows the whole database's size and an estimated message count
+  (`pg_class.reltuples`, never `count(*)`: the table is large and the disk is slow).
+- A private chat's page has a "Clear history" form (`POST /chats/{id}/clear`,
+  `repository.clear_chat_history`): it deletes all of that chat's messages, deleted and
+  edited ones included, their edit history and the media nothing else references, in one
+  transaction that locks the chat row to hold the recorder back. The chat row itself stays.
+  The route 404s for any other chat type.
 - The web service never migrates. On startup `web/app.py: wait_for_schema` polls until the
   recorder has brought the schema to `SCHEMA_VERSION` (logging why it is waiting), and gives
   up after 30 minutes; so both containers can be deployed together.

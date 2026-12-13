@@ -18,10 +18,12 @@ class Settings:
     geojson_path: str = "media/ukraine-with-regions_1530.geojson"
     media_dir: str = "media"
     img_dir: str = "img"
-    version: str = "v1.26.0"
+    version: str = "v1.27.0"
     bio_update_interval_s: int = 300
     database_url: str | None = None
     record_media_max_bytes: int = 5 * 1024 * 1024
+    record_private_chats: bool = True
+    record_bot_messages: bool = False
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -30,6 +32,16 @@ class Settings:
             if not v:
                 raise ConfigError(f"Missing required env var: {name}")
             return v
+
+        def flag(name: str, default: bool) -> bool:
+            v = os.environ.get(name, "").strip().lower()
+            if not v:
+                return default
+            if v in ("1", "true", "yes", "on"):
+                return True
+            if v in ("0", "false", "no", "off"):
+                return False
+            raise ConfigError(f"{name} must be true or false, got {v!r}")
 
         return cls(
             api_id=int(required("TELETHON_API_ID")),
@@ -42,4 +54,6 @@ class Settings:
             record_media_max_bytes=int(
                 os.environ.get("RECORD_MEDIA_MAX_BYTES", cls.record_media_max_bytes)
             ),
+            record_private_chats=flag("RECORD_PRIVATE_CHATS", cls.record_private_chats),
+            record_bot_messages=flag("RECORD_BOT_MESSAGES", cls.record_bot_messages),
         )

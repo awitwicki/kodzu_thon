@@ -24,17 +24,18 @@ class MessageFilters:
     edited_only: bool = False
     since: datetime | None = None
     until: datetime | None = None
-    chat_kind: str | None = None  # None = all, else one of CHAT_KINDS
+    chat_kinds: tuple[str, ...] | None = None  # None = all, else keys of CHAT_KINDS
     topic_id: int | None = None
     hide_bots: bool = False
 
 
 MAX_BIGINT = 9223372036854775807
 
-# Chat-type groups the deleted feed can be narrowed to ("chats" vs "channels").
+# Chat-type groups the deleted/edited feed can be narrowed to.
 CHAT_KINDS: dict[str, tuple[str, ...]] = {
     "groups": ("group", "supergroup"),
     "channels": ("channel",),
+    "private": ("private",),
 }
 
 
@@ -102,7 +103,8 @@ CHAT_ACTIVITY = (
 # People who wrote in two or more chats, one row per (person, chat). `pairs` is a loose
 # index scan: it hops through the distinct (sender_user_id, chat_id) values of
 # messages_sender_chat_idx one probe at a time, so the cost follows the number of
-# memberships, not the number of messages. Bots and the account owner are left out.
+# memberships, not the number of messages. Bots, the account owner and private chats (which
+# are not a place people share) are left out.
 SHARED_MEMBERS = """
 WITH RECURSIVE pairs AS (
   (SELECT sender_user_id, chat_id FROM messages WHERE sender_user_id IS NOT NULL
@@ -113,11 +115,14 @@ WITH RECURSIVE pairs AS (
     WHERE sender_user_id IS NOT NULL
       AND (sender_user_id, chat_id) > (p.sender_user_id, p.chat_id)
     ORDER BY sender_user_id, chat_id LIMIT 1) n
+), memberships AS (
+  SELECT p.sender_user_id, p.chat_id FROM pairs p JOIN chats c ON c.id = p.chat_id
+  WHERE c.type <> 'private'
 ), shared AS (
-  SELECT sender_user_id FROM pairs GROUP BY sender_user_id HAVING count(*) >= 2
+  SELECT sender_user_id FROM memberships GROUP BY sender_user_id HAVING count(*) >= 2
 )
 SELECT p.sender_user_id AS user_id, p.chat_id, u.first_name, u.last_name, u.username
-FROM pairs p JOIN shared s USING (sender_user_id) JOIN users u ON u.id = p.sender_user_id
+FROM memberships p JOIN shared s USING (sender_user_id) JOIN users u ON u.id = p.sender_user_id
 WHERE NOT u.is_bot AND NOT u.is_self
 ORDER BY p.sender_user_id, p.chat_id
 """.strip()
@@ -156,12 +161,19 @@ AND NOT EXISTS (SELECT 1 FROM chats c WHERE c.photo_blob_id = b.id)
 MAINTENANCE_RIGHTS = """
 SELECT has_table_privilege('blobs', 'DELETE') AND has_table_privilege('messages', 'UPDATE')
          AS can_purge,
+       has_table_privilege('messages', 'DELETE') AND has_table_privilege('message_edits', 'DELETE')
+         AND has_table_privilege('blobs', 'DELETE') AS can_delete_messages,
        pg_has_role(c.relowner, 'USAGE') AS can_vacuum
 FROM pg_class c WHERE c.oid = 'blobs'::regclass
 """
+# Row counts are the planner's estimates (pg_class.reltuples): free to read, while an exact
+# count(*) of messages would scan the table.
 STORAGE_STATS = """
 SELECT pg_total_relation_size('blobs') AS table_bytes,
-       greatest(c.reltuples, 0)::bigint AS blob_count
+       greatest(c.reltuples, 0)::bigint AS blob_count,
+       pg_database_size(current_database()) AS database_bytes,
+       (SELECT greatest(m.reltuples, 0)::bigint FROM pg_class m
+        WHERE m.oid = 'messages'::regclass) AS message_count
 FROM pg_class c WHERE c.oid = 'blobs'::regclass
 """
 ESTIMATE_PURGE = (
@@ -189,6 +201,27 @@ AND NOT EXISTS (SELECT 1 FROM users u WHERE u.photo_blob_id = b.id)
 AND NOT EXISTS (SELECT 1 FROM chats c WHERE c.photo_blob_id = b.id)
 RETURNING b.id, b.size
 """
+# Private chats keep one day of history: older messages go unless they were deleted in
+# Telegram or edited (those are what the archive is for). $1 = cutoff. Their media is left
+# to the media purge, which runs right after and finds the blobs unreferenced.
+PURGE_PRIVATE_HISTORY = """
+DELETE FROM messages m USING chats c
+WHERE c.type = 'private' AND m.chat_id = c.id AND m.sent_at < $1
+  AND m.deleted_at IS NULL AND m.edit_count = 0
+  AND NOT EXISTS (SELECT 1 FROM message_edits e
+                  WHERE e.chat_id = m.chat_id AND e.message_id = m.id)
+"""
+# "Clear history" of one private chat. Locking the chat row holds the recorder back (it
+# upserts the chat before every message or edit), so nothing slips in between the deletes.
+LOCK_PRIVATE_CHAT = "SELECT 1 FROM chats WHERE id = $1 AND type = 'private' FOR UPDATE"
+CHAT_BLOB_IDS = """
+SELECT media_blob_id AS id FROM messages WHERE chat_id = $1 AND media_blob_id IS NOT NULL
+UNION
+SELECT old_media_blob_id FROM message_edits
+WHERE chat_id = $1 AND old_media_blob_id IS NOT NULL
+"""
+DELETE_CHAT_EDITS = "DELETE FROM message_edits WHERE chat_id = $1"
+DELETE_CHAT_MESSAGES = "DELETE FROM messages WHERE chat_id = $1"
 PING = "SELECT 1"
 SCHEMA_VERSION_SQL = "SELECT max(version) FROM schema_migrations"
 
@@ -224,6 +257,12 @@ def _json(value: Any) -> Any:
     return json.loads(value) if isinstance(value, str) else value
 
 
+def _affected(status: Any) -> int:
+    """Row count out of an asyncpg command status such as 'DELETE 12'."""
+    tail = str(status).rsplit(" ", 1)[-1]
+    return int(tail) if tail.isdigit() else 0
+
+
 def _message_row(record: Any) -> dict:
     row = dict(record)
     if "media_meta" in row:
@@ -254,8 +293,8 @@ def _filter_clauses(filters: MessageFilters, params: list[Any]) -> list[str]:
     if filters.until is not None:
         params.append(filters.until)
         clauses.append(f"m.sent_at < ${len(params)}")
-    if filters.chat_kind is not None:
-        params.append(list(CHAT_KINDS[filters.chat_kind]))
+    if filters.chat_kinds is not None:
+        params.append([t for kind in filters.chat_kinds for t in CHAT_KINDS[kind]])
         clauses.append(f"c.type = ANY(${len(params)}::text[])")
     if filters.topic_id is not None:
         params.append(filters.topic_id)
@@ -295,7 +334,7 @@ def _feed_query(
     # `page` must come first or it joins the whole messages table before narrowing.
     user_join = " LEFT JOIN users u ON u.id = m.sender_user_id" if filters.hide_bots else ""
     limit_param = f"${len(params)}"
-    if filters.chat_kind is not None and per_chat_index:
+    if filters.chat_kinds is not None and per_chat_index:
         # Walking the global keyset index and discarding rows of the other chat kind never
         # fills a page when the wanted kind is rare (channels), and times out. Instead take
         # the top rows of each chat of that kind off the per-chat index and merge them.
@@ -309,7 +348,7 @@ def _feed_query(
             f"WHERE {kind_clause} ORDER BY {order} LIMIT {limit_param}"
         )
     else:
-        chat_join = " JOIN chats c ON c.id = m.chat_id" if filters.chat_kind is not None else ""
+        chat_join = " JOIN chats c ON c.id = m.chat_id" if filters.chat_kinds is not None else ""
         page = (
             f"SELECT m.chat_id, m.id FROM messages m{chat_join}{user_join} WHERE {where} "
             f"ORDER BY {order} LIMIT {limit_param}"
@@ -516,11 +555,40 @@ class Repository:
 
     async def maintenance_rights(self) -> dict:
         row = await self._fetchrow(MAINTENANCE_RIGHTS)
-        return {"can_purge": bool(row["can_purge"]), "can_vacuum": bool(row["can_vacuum"])}
+        return {
+            "can_purge": bool(row["can_purge"]),
+            "can_delete_messages": bool(row["can_delete_messages"]),
+            "can_vacuum": bool(row["can_vacuum"]),
+        }
 
     async def storage_stats(self) -> dict:
+        """Sizes on disk are exact; blob_count and message_count are estimates."""
         row = await self._fetchrow(STORAGE_STATS)
-        return {"table_bytes": int(row["table_bytes"]), "blob_count": int(row["blob_count"])}
+        return {
+            key: int(row[key] or 0)
+            for key in ("table_bytes", "blob_count", "database_bytes", "message_count")
+        }
+
+    async def purge_private_history(self, cutoff: datetime) -> int:
+        """Delete private-chat messages sent before `cutoff` that were neither deleted in
+        Telegram nor edited. Returns how many rows went."""
+        async with self._pool.acquire() as conn, conn.transaction():
+            await conn.execute("SET LOCAL statement_timeout = 0")
+            status = await conn.execute(PURGE_PRIVATE_HISTORY, cutoff)
+        return _affected(status)
+
+    async def clear_chat_history(self, chat_id: int) -> dict | None:
+        """Delete every recorded message of a private chat, with its edit history and the
+        media nothing else uses. None when the chat is not a private one."""
+        async with self._pool.acquire() as conn, conn.transaction():
+            await conn.execute("SET LOCAL statement_timeout = 0")
+            if await conn.fetchval(LOCK_PRIVATE_CHAT, chat_id) is None:
+                return None
+            blob_ids = [r["id"] for r in await conn.fetch(CHAT_BLOB_IDS, chat_id)]
+            await conn.execute(DELETE_CHAT_EDITS, chat_id)
+            status = await conn.execute(DELETE_CHAT_MESSAGES, chat_id)
+            removed = await conn.fetch(PURGE_DELETE_BLOBS, blob_ids) if blob_ids else []
+        return {"messages": _affected(status), "blobs": len(removed)}
 
     async def estimate_purge(self, cutoff: datetime, keep_deleted: bool) -> dict | None:
         """What a purge would remove, or None when the query hit the statement timeout."""
@@ -550,12 +618,11 @@ class Repository:
                     removed = await conn.fetch(PURGE_DELETE_BLOBS, ids)
             except asyncpg.ForeignKeyViolationError:
                 return {"last_id": ids[-1], "blobs": 0, "bytes": 0, "messages": 0}
-        tail = str(status).rsplit(" ", 1)[-1]
         return {
             "last_id": ids[-1],
             "blobs": len(removed),
             "bytes": sum(int(r["size"]) for r in removed),
-            "messages": int(tail) if tail.isdigit() else 0,
+            "messages": _affected(status),
         }
 
     async def vacuum_blobs(self) -> None:

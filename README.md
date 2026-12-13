@@ -46,6 +46,8 @@ Optional:
 - `SESSION_PATH`: Path to Telethon session file (default: `session_data/session_name`)
 - `DATABASE_URL`: PostgreSQL connection string for the message archive, e.g. `postgresql://kodzuthon:password@postgres:5432/kodzu_messages`. Unset = recording disabled.
 - `RECORD_MEDIA_MAX_BYTES`: media at or below this size is stored in the database (default: `5242880`, 5 MiB)
+- `RECORD_PRIVATE_CHATS`: record private chats too (default: `true`). Their history lives one day: the web viewer's nightly purge removes older messages unless they were deleted in Telegram or edited.
+- `RECORD_BOT_MESSAGES`: record messages sent by bots, and private chats with bots (default: `false`)
 
 Set these in the system environment, or in a `.env` file for docker-compose.
 
@@ -92,8 +94,15 @@ Now you can run `docker-compose up -d` without interactive login.
 ## Message archive
 
 With `DATABASE_URL` set, the bot records every message, edit and deletion it sees in groups,
-supergroups and channels (private chats are never recorded) into PostgreSQL, together with
-media up to `RECORD_MEDIA_MAX_BYTES` and user/chat profile photos.
+supergroups, channels and private chats into PostgreSQL, together with media up to
+`RECORD_MEDIA_MAX_BYTES` and user/chat profile photos. Messages from bots are not recorded
+unless `RECORD_BOT_MESSAGES=true`.
+
+Private chats (`RECORD_PRIVATE_CHATS=false` turns them off) keep only one day of history:
+the web viewer's nightly purge deletes private messages older than 24 hours that were
+neither deleted in Telegram nor edited, so what stays is exactly the deleted and edited
+ones. A private chat's page in the web viewer has a "Clear history" button that removes
+everything recorded from that chat.
 
 ### Setup
 

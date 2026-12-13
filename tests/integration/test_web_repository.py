@@ -225,9 +225,9 @@ async def test_chat_kind_and_hide_bots_filters(repo, dsn):
     assert {r["id"]: r["sender_is_bot"] for r in all_rows} == {1: False, 2: True}
     no_bots = await repo.deleted_messages(filters=MessageFilters(hide_bots=True))
     assert [r["id"] for r in no_bots] == [1]
-    groups = await repo.deleted_messages(filters=MessageFilters(chat_kind="groups"))
+    groups = await repo.deleted_messages(filters=MessageFilters(chat_kinds=("groups",)))
     assert {r["id"] for r in groups} == {1, 2}
-    assert await repo.deleted_messages(filters=MessageFilters(chat_kind="channels")) == []
+    assert await repo.deleted_messages(filters=MessageFilters(chat_kinds=("channels",))) == []
     timeline = await repo.chat_messages(GROUP_ID, filters=MessageFilters(hide_bots=True))
     assert [r["id"] for r in timeline] == [1]
 
@@ -270,7 +270,7 @@ async def test_deleted_feed_by_chat_kind_merges_chats_newest_first(repo, dsn):
         DeletionRecord(chat_id=GROUP_ID, message_ids=(1, 3), observed_at=NOW),
         DeletionRecord(chat_id=GROUP_ID, message_ids=(2,), observed_at=later),
     )
-    kind = MessageFilters(chat_kind="groups")
+    kind = MessageFilters(chat_kinds=("groups",))
     assert [r["id"] for r in await repo.deleted_messages(filters=kind)] == [2, 3, 1]
     assert [r["id"] for r in await repo.deleted_messages(filters=kind, limit=1)] == [2, 3]
     page2 = await repo.deleted_messages(filters=kind, before=(NOW, 3))
@@ -289,10 +289,10 @@ async def test_edited_feed_and_chat_activity(repo, dsn):
         DeletionRecord(chat_id=GROUP_ID, message_ids=(2,), observed_at=later),
     )
     assert [r["id"] for r in await repo.edited_messages()] == [3, 1]
-    by_kind = await repo.edited_messages(filters=MessageFilters(chat_kind="groups"))
+    by_kind = await repo.edited_messages(filters=MessageFilters(chat_kinds=("groups",)))
     assert [r["id"] for r in by_kind] == [3, 1]
     assert [r["id"] for r in await repo.edited_messages(before=(later, 3))] == [1]
-    assert await repo.edited_messages(filters=MessageFilters(chat_kind="channels")) == []
+    assert await repo.edited_messages(filters=MessageFilters(chat_kinds=("channels",))) == []
 
     sent_day = (await repo.get_message(GROUP_ID, 1))["sent_at"]
     rows = await repo.chat_activity(GROUP_ID, sent_day - timedelta(days=1), "UTC")
@@ -381,7 +381,11 @@ async def seed_purge(db):
 
 async def test_purge_media_keeps_what_must_be_kept(repo, db):
     cutoff = await seed_purge(db)
-    assert await repo.maintenance_rights() == {"can_purge": True, "can_vacuum": True}
+    assert await repo.maintenance_rights() == {
+        "can_purge": True,
+        "can_delete_messages": True,
+        "can_vacuum": True,
+    }
     assert (await repo.storage_stats())["table_bytes"] > 0
     assert await repo.estimate_purge(cutoff, True) == {"blobs": 2, "bytes": 7}
 
@@ -434,3 +438,100 @@ async def test_purge_sql_rechecks_keep_rules_after_candidates_were_read(repo, db
     assert sorted(x["id"] for x in deleted) == [1]
     for mid, blob in ((2, 2), (3, 3), (10, 7)):
         assert await db.fetchval("SELECT media_blob_id FROM messages WHERE id = $1", mid) == blob
+
+
+# ---- private chats ----------------------------------------------------------
+
+PEER = make_user(id=4242, first_name="Bob", last_name=None, username="bob")
+ME = make_user(id=1, first_name="Me", last_name=None, username="me")
+
+
+def private_rec(msg_id, text="psst", out=False, **kw):
+    msg = make_message(id=msg_id, text=text, peer=types.PeerUser(PEER.id), out=out, **kw)
+    return extract_message(msg, PEER, ME if out else PEER, max_media_bytes=MAX)
+
+
+async def test_private_chat_is_stored_and_deleted_without_a_chat_id(repo, dsn):
+    await write(
+        dsn,
+        private_rec(900),
+        private_rec(901, out=True),
+        DeletionRecord(chat_id=None, message_ids=(900,), observed_at=NOW),
+    )
+    chat = await repo.get_chat(PEER.id)
+    assert chat["type"] == "private" and chat["title"] == "Bob"
+    deleted = await repo.deleted_messages(filters=MessageFilters(chat_kinds=("private",)))
+    assert [(m["chat_id"], m["id"]) for m in deleted] == [(PEER.id, 900)]
+    assert await repo.deleted_messages(filters=MessageFilters(chat_kinds=("groups",))) == []
+    both = MessageFilters(chat_kinds=("groups", "private"))
+    assert len(await repo.deleted_messages(filters=both)) == 1
+
+
+async def test_purge_private_history_keeps_recent_deleted_and_edited(repo, db, dsn):
+    await write(
+        dsn,
+        private_rec(1),  # old, untouched: goes
+        private_rec(2),  # old, deleted in Telegram: stays
+        private_rec(3),  # old, edited: stays
+        private_rec(4),  # recent: stays
+        rec(5),  # old, but in a group: stays
+        EditRecord(message=private_rec(3, text="changed"), edited_at=NOW),
+        DeletionRecord(chat_id=None, message_ids=(2,), observed_at=NOW),
+    )
+    old = NOW - timedelta(days=3)
+    await db.execute("UPDATE messages SET sent_at = $1 WHERE id <> 4", old)
+    assert await repo.purge_private_history(NOW - timedelta(hours=24)) == 1
+    rows = await db.fetch("SELECT chat_id, id FROM messages ORDER BY id")
+    assert [(r["chat_id"], r["id"]) for r in rows] == [
+        (PEER.id, 2),
+        (PEER.id, 3),
+        (PEER.id, 4),
+        (GROUP_ID, 5),
+    ]
+    assert await repo.purge_private_history(NOW - timedelta(hours=24)) == 0
+
+
+async def test_clear_chat_history_takes_messages_edits_and_unshared_media(repo, db, dsn):
+    def blob(msg_id, chat_id, data):
+        return BlobRecord(
+            target=MessageTarget(chat_id, msg_id, 1000 + msg_id),
+            sha256=hashlib.sha256(data).digest(),
+            mime_type="image/jpeg",
+            data=data,
+        )
+
+    await write(
+        dsn,
+        private_rec(1, media=make_photo_media(photo_id=1001)),
+        private_rec(2, media=make_photo_media(photo_id=1002)),
+        rec(3, media=make_photo_media(photo_id=1003)),
+        blob(1, PEER.id, b"only-private"),
+        blob(2, PEER.id, b"shared"),
+        blob(3, GROUP_ID, b"shared"),  # same bytes: one blob used by both chats
+        EditRecord(message=private_rec(1, text="changed"), edited_at=NOW),
+        DeletionRecord(chat_id=None, message_ids=(2,), observed_at=NOW),
+    )
+    assert await db.fetchval("SELECT count(*) FROM blobs") == 2
+    assert (await repo.maintenance_rights())["can_delete_messages"] is True
+    assert await repo.clear_chat_history(GROUP_ID) is None  # not a private chat
+    assert await repo.clear_chat_history(PEER.id) == {"messages": 2, "blobs": 1}
+    assert await db.fetchval("SELECT count(*) FROM messages") == 1
+    assert await db.fetchval("SELECT count(*) FROM message_edits") == 0
+    assert await db.fetchval("SELECT count(*) FROM blobs") == 1
+    assert (await repo.get_chat(PEER.id))["type"] == "private"  # the chat row stays
+    assert await repo.clear_chat_history(PEER.id) == {"messages": 0, "blobs": 0}
+
+
+async def test_storage_stats_and_graph_with_private_chats(repo, db, dsn):
+    other = make_supergroup(id=555, title="Other")
+    in_other = extract_message(
+        make_message(id=1, peer=types.PeerChannel(555)), other, PEER, max_media_bytes=MAX
+    )
+    await write(dsn, rec(1, sender=PEER), private_rec(2), private_rec(3))
+    # Bob wrote in one group and in his private chat: not shared between two places.
+    assert await repo.shared_members() == []
+    await write(dsn, in_other)
+    assert {r["chat_id"] for r in await repo.shared_members()} == {GROUP_ID, -1000000000555}
+    await db.execute("ANALYZE messages")
+    stats = await repo.storage_stats()
+    assert stats["message_count"] == 4 and stats["database_bytes"] > stats["table_bytes"] > 0

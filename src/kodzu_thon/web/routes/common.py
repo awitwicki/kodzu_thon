@@ -17,6 +17,8 @@ from kodzu_thon.web.repository import (
 )
 
 KEYSET_KEYS = ("before", "before_ts", "before_id")
+# One-off notices in the URL that must not follow the reader to the next page.
+NOTICE_KEYS = ("cleared",)
 
 
 def get_repo(request: Request) -> Repository:
@@ -57,13 +59,15 @@ def _parse_date(name: str, raw: str | None) -> date | None:
         raise HTTPException(status_code=422, detail=f"{name} must be a date") from None
 
 
-def _parse_chat_kind(raw: list[str]) -> str | None:
+def _parse_chat_kinds(raw: list[str]) -> tuple[str, ...] | None:
     """The form has one `kind` checkbox per CHAT_KINDS entry. Unchecked boxes aren't
     submitted, so none checked (a first visit) and all checked both mean no filter."""
     kinds = set(raw)
     if not kinds <= CHAT_KINDS.keys():
         raise HTTPException(status_code=422, detail="kind must be one of " + ", ".join(CHAT_KINDS))
-    return kinds.pop() if len(kinds) == 1 else None
+    if not kinds or kinds == CHAT_KINDS.keys():
+        return None
+    return tuple(k for k in CHAT_KINDS if k in kinds)
 
 
 DEFAULT_SINCE_DAYS = 30
@@ -112,7 +116,7 @@ def filters_dependency(*, recent_by_default: bool = False, hide_bots_by_default:
             edited_only=bool(edited),
             since=since_at,
             until=datetime.combine(until_date, time.min, tz) if until_date else None,
-            chat_kind=_parse_chat_kind(kind or []),
+            chat_kinds=_parse_chat_kinds(kind or []),
             hide_bots=hide_bots_by_default if nobots is None else bool(nobots),
             topic_id=_parse_int("topic", topic, ge=1),
         )
@@ -121,7 +125,7 @@ def filters_dependency(*, recent_by_default: bool = False, hide_bots_by_default:
 
 
 # Feeds without date inputs (deleted / edited).
-FiltersDep = Annotated[MessageFilters, Depends(filters_dependency())]
+FiltersDep = Annotated[MessageFilters, Depends(filters_dependency(hide_bots_by_default=True))]
 # Pages with a "since" input: search results and a user's messages.
 RecentFiltersDep = Annotated[MessageFilters, Depends(filters_dependency(recent_by_default=True))]
 # A chat's timeline.
@@ -155,7 +159,9 @@ KeysetDep = Annotated[tuple[datetime, int] | None, Depends(parse_keyset)]
 
 
 def next_page_url(request: Request, **keyset: object) -> str:
-    params = [(k, v) for k, v in request.query_params.multi_items() if k not in KEYSET_KEYS]
+    params = [
+        (k, v) for k, v in request.query_params.multi_items() if k not in KEYSET_KEYS + NOTICE_KEYS
+    ]
     params += [(k, str(v)) for k, v in keyset.items()]
     return f"{request.url.path}?{urlencode(params)}"
 

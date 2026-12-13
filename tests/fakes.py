@@ -14,11 +14,13 @@ class FakeConn:
         fetchrow_results: list[dict[str, Any] | None] | None = None,
         fetchval_results: list[Any] | None = None,
         fail_on: Callable[[str, tuple], Exception | None] | None = None,
+        execute_results: dict[str, str] | None = None,
     ) -> None:
         self.calls: list[tuple[str, tuple]] = []
         self._fetch_results = list(fetch_results or [])
         self._fetchrow_results = list(fetchrow_results or [])
         self._fetchval_results = list(fetchval_results or [])
+        self._execute_results = dict(execute_results or {})  # sql -> command status
         self.fail_on = fail_on
         self.closed = False
 
@@ -31,7 +33,7 @@ class FakeConn:
     async def execute(self, sql: str, *args: Any) -> str:
         self._maybe_fail(sql, args)
         self.calls.append((sql, args))
-        return "OK"
+        return self._execute_results.get(sql, "OK")
 
     async def fetch(self, sql: str, *args: Any) -> list[dict[str, Any]]:
         self._maybe_fail(sql, args)

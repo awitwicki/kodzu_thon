@@ -106,7 +106,7 @@ async def test_deleted_feed_by_chat_kind_reads_each_chat_off_the_per_chat_index(
     rare; the page must instead be the merged per-chat tops (messages_deleted_by_chat_idx)."""
     conn = FakeConn(fetch_results=[[]])
     await make_repo(conn).deleted_messages(
-        before=(NOW, 9), filters=MessageFilters(chat_kind="channels", hide_bots=True)
+        before=(NOW, 9), filters=MessageFilters(chat_kinds=("channels",), hide_bots=True)
     )
     sql, args = conn.calls[-1]
     page = sql.split(") SELECT ", 1)[0]
@@ -123,7 +123,7 @@ async def test_deleted_feed_by_chat_kind_reads_each_chat_off_the_per_chat_index(
 
 async def test_search_by_chat_kind_keeps_the_plain_join():
     conn = FakeConn(fetch_results=[[]])
-    await make_repo(conn).search_messages(filters=MessageFilters(q="x", chat_kind="groups"))
+    await make_repo(conn).search_messages(filters=MessageFilters(q="x", chat_kinds=("groups",)))
     page = conn.calls[-1][0].split(") SELECT ", 1)[0]
     assert "FROM messages m JOIN chats c ON c.id = m.chat_id WHERE" in page
     assert "LATERAL" not in page
@@ -269,7 +269,7 @@ async def test_close_closes_pool():
 async def test_chat_kind_and_hide_bots_filters():
     conn = FakeConn(fetch_results=[[]])
     await make_repo(conn).deleted_messages(
-        filters=MessageFilters(chat_kind="groups", hide_bots=True)
+        filters=MessageFilters(chat_kinds=("groups",), hide_bots=True)
     )
     sql, args = conn.calls[-1]
     assert "c.type = ANY($1::text[])" in sql and "u.is_bot IS NOT TRUE" in sql
@@ -312,7 +312,7 @@ async def test_edited_messages_query():
     assert sql.endswith("ORDER BY m.edited_at DESC, m.id DESC")
     assert args == (NOW, 9, 6)
     await make_repo(conn := FakeConn(fetch_results=[[]])).edited_messages(
-        filters=MessageFilters(chat_kind="groups")
+        filters=MessageFilters(chat_kinds=("groups",))
     )
     assert "CROSS JOIN LATERAL" in conn.calls[-1][0]  # messages_edited_by_chat_idx
 
@@ -349,6 +349,7 @@ async def test_shared_members_query():
     # hops between distinct (user, chat) pairs instead of reading every message
     assert "(sender_user_id, chat_id) > (p.sender_user_id, p.chat_id)" in sql
     assert "HAVING count(*) >= 2" in sql and "NOT u.is_bot AND NOT u.is_self" in sql
+    assert "c.type <> 'private'" in sql  # a private chat is not a shared place
 
 
 async def test_purge_batch_clears_messages_then_deletes_in_one_transaction():
@@ -402,13 +403,66 @@ async def test_estimate_returns_none_on_statement_timeout():
 async def test_maintenance_rights_and_stats_pass_rows_through():
     conn = FakeConn(
         fetchrow_results=[
-            {"can_purge": True, "can_vacuum": False},
-            {"table_bytes": 7, "blob_count": 3},
+            {"can_purge": True, "can_delete_messages": True, "can_vacuum": False},
+            {"table_bytes": 7, "blob_count": 3, "database_bytes": 90, "message_count": 12},
         ]
     )
     repo = make_repo(conn)
-    assert await repo.maintenance_rights() == {"can_purge": True, "can_vacuum": False}
-    assert await repo.storage_stats() == {"table_bytes": 7, "blob_count": 3}
+    assert await repo.maintenance_rights() == {
+        "can_purge": True,
+        "can_delete_messages": True,
+        "can_vacuum": False,
+    }
+    assert await repo.storage_stats() == {
+        "table_bytes": 7,
+        "blob_count": 3,
+        "database_bytes": 90,
+        "message_count": 12,
+    }
+    assert "pg_database_size(current_database())" in repo_mod.STORAGE_STATS
+
+
+async def test_purge_private_history_deletes_only_untouched_private_messages():
+    conn = FakeConn(execute_results={repo_mod.PURGE_PRIVATE_HISTORY: "DELETE 12"})
+    assert await make_repo(conn).purge_private_history(NOW) == 12
+    assert conn.sqls() == [
+        "BEGIN",
+        "SET LOCAL statement_timeout = 0",
+        repo_mod.PURGE_PRIVATE_HISTORY,
+        "COMMIT",
+    ]
+    assert conn.args_for(repo_mod.PURGE_PRIVATE_HISTORY) == [(NOW,)]
+    sql = repo_mod.PURGE_PRIVATE_HISTORY
+    assert "c.type = 'private'" in sql and "m.sent_at < $1" in sql
+    assert "m.deleted_at IS NULL AND m.edit_count = 0" in sql
+
+
+async def test_clear_chat_history_removes_edits_messages_and_orphaned_media():
+    conn = FakeConn(
+        fetchval_results=[1],
+        fetch_results=[[{"id": 5}, {"id": 9}], [{"id": 5, "size": 10}]],
+        execute_results={repo_mod.DELETE_CHAT_MESSAGES: "DELETE 3"},
+    )
+    out = await make_repo(conn).clear_chat_history(77)
+    assert out == {"messages": 3, "blobs": 1}
+    assert conn.sqls() == [
+        "BEGIN",
+        "SET LOCAL statement_timeout = 0",
+        repo_mod.LOCK_PRIVATE_CHAT,
+        repo_mod.CHAT_BLOB_IDS,
+        repo_mod.DELETE_CHAT_EDITS,
+        repo_mod.DELETE_CHAT_MESSAGES,
+        repo_mod.PURGE_DELETE_BLOBS,
+        "COMMIT",
+    ]
+    assert conn.args_for(repo_mod.PURGE_DELETE_BLOBS) == [([5, 9],)]
+
+
+async def test_clear_chat_history_refuses_a_chat_that_is_not_private():
+    conn = FakeConn(fetchval_results=[None])
+    assert await make_repo(conn).clear_chat_history(-100) is None
+    assert repo_mod.DELETE_CHAT_MESSAGES not in conn.sqls()
+    assert "type = 'private' FOR UPDATE" in repo_mod.LOCK_PRIVATE_CHAT
 
 
 async def test_purge_batch_counts_only_blobs_the_delete_actually_removed():

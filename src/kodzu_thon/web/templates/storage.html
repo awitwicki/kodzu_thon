@@ -2,6 +2,7 @@
 {% block title %}Storage - kodzuthon{% endblock %}
 {% block content %}
 <h1>Storage</h1>
+<p>Whole database: {{ stats.database_bytes | human_size }} on disk, about {{ stats.message_count | num }} messages.</p>
 <p>Media table: {{ stats.table_bytes | human_size }} on disk, about {{ stats.blob_count | num }} files.</p>
 {% if error %}<p class="note">{{ error }}</p>{% endif %}
 {% if job %}
@@ -9,13 +10,14 @@
   <strong>{{ "Media purge" if job.kind == "purge" else "Reclaim disk space" }}{% if job.scheduled %} (nightly){% endif %}: {{ job.status }}</strong>
   <div class="muted">Started {{ job.started_at | localtime }}{% if job.finished_at %}, finished {{ job.finished_at | localtime }}{% endif %}</div>
   {% if job.kind == "purge" %}<div>{{ job.blobs | num }} files, {{ job.bytes | human_size }} removed, {{ job.messages | num }} messages marked purged</div>{% endif %}
+  {% if job.private_messages is not none %}<div>{{ job.private_messages | num }} old private chat messages removed</div>{% endif %}
   {% if job.status == "running" %}<div class="muted">Running — reload the page to see progress.</div>{% endif %}
   {% if job.error %}<div class="note">{{ job.error }}</div>{% endif %}
 </div>
 {% endif %}
 
 <h2>Purge media</h2>
-<p class="muted">{% if auto_purge_at %}Runs automatically every night at {{ auto_purge_at.strftime("%H:%M") }} with the defaults: media older than {{ auto_purge_hours }} hours, media of deleted messages kept.{% else %}Automatic nightly purge is off (WEB_AUTO_PURGE_AT=off).{% endif %}</p>
+<p class="muted">{% if auto_purge_at %}Runs automatically every night at {{ auto_purge_at.strftime("%H:%M") }} with the defaults: media older than {{ auto_purge_hours }} hours, media of deleted messages kept. The same run removes private chat messages older than {{ private_history_hours }} hours that were neither deleted nor edited.{% else %}Automatic nightly purge is off (WEB_AUTO_PURGE_AT=off).{% endif %}</p>
 <form method="post" action="/storage/purge" class="card">
   <input type="hidden" name="csrf_token" value="{{ session.csrf_token }}">
   <p>Older than <input type="number" name="hours" min="1" max="87600" value="{{ hours }}"> hours</p>

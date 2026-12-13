@@ -66,3 +66,32 @@ def test_from_env_empty_database_url_means_disabled(monkeypatch):
     monkeypatch.setenv("DATABASE_URL", "")
 
     assert Settings.from_env().database_url is None
+
+
+def _required(monkeypatch):
+    monkeypatch.setenv("TELETHON_API_ID", "1")
+    monkeypatch.setenv("TELETHON_API_HASH", "h")
+    monkeypatch.setenv("GEMINI_API_KEY", "g")
+
+
+def test_private_chats_are_recorded_and_bots_are_not_by_default(monkeypatch):
+    _required(monkeypatch)
+    monkeypatch.delenv("RECORD_PRIVATE_CHATS", raising=False)
+    monkeypatch.delenv("RECORD_BOT_MESSAGES", raising=False)
+    s = Settings.from_env()
+    assert s.record_private_chats is True and s.record_bot_messages is False
+
+
+def test_recording_flags_can_be_flipped(monkeypatch):
+    _required(monkeypatch)
+    monkeypatch.setenv("RECORD_PRIVATE_CHATS", "off")
+    monkeypatch.setenv("RECORD_BOT_MESSAGES", "TRUE")
+    s = Settings.from_env()
+    assert s.record_private_chats is False and s.record_bot_messages is True
+
+
+def test_recording_flag_rejects_nonsense(monkeypatch):
+    _required(monkeypatch)
+    monkeypatch.setenv("RECORD_BOT_MESSAGES", "maybe")
+    with pytest.raises(ConfigError, match="RECORD_BOT_MESSAGES"):
+        Settings.from_env()

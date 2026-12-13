@@ -70,7 +70,7 @@ class FakeRepository:
         self.attempts: list[dict] = []
         self.totp_counter: int | None = None
         self.ping_ok = True
-        self.rights = {"can_purge": True, "can_vacuum": True}
+        self.rights = {"can_purge": True, "can_delete_messages": True, "can_vacuum": True}
         self.estimate_timeout = False
         self.vacuumed = 0
         self.version: int | None = SCHEMA_VERSION
@@ -186,8 +186,9 @@ class FakeRepository:
             rows = [r for r in rows if r["sent_at"] >= f.since]
         if f.until is not None:
             rows = [r for r in rows if r["sent_at"] < f.until]
-        if f.chat_kind is not None:
-            rows = [r for r in rows if r["chat_type"] in CHAT_KINDS[f.chat_kind]]
+        if f.chat_kinds is not None:
+            types = {t for kind in f.chat_kinds for t in CHAT_KINDS[kind]}
+            rows = [r for r in rows if r["chat_type"] in types]
         if f.topic_id is not None:
             rows = [r for r in rows if r["topic_id"] == f.topic_id]
         if f.hide_bots:
@@ -352,8 +353,13 @@ class FakeRepository:
 
     async def shared_members(self) -> list[dict]:
         self._record("shared_members")
+        private = {c["id"] for c in self.chats.values() if c["type"] == "private"}
         pairs = sorted(
-            {(r["sender_user_id"], r["chat_id"]) for r in self.messages if r["sender_user_id"]}
+            {
+                (r["sender_user_id"], r["chat_id"])
+                for r in self.messages
+                if r["sender_user_id"] and r["chat_id"] not in private
+            }
         )
         chats_of: dict[int, int] = {}
         for user_id, _ in pairs:
@@ -438,7 +444,43 @@ class FakeRepository:
         return {
             "table_bytes": sum(b["size"] for b in self.blobs.values()),
             "blob_count": len(self.blobs),
+            "database_bytes": sum(b["size"] for b in self.blobs.values()) + 1000,
+            "message_count": len(self.messages),
         }
+
+    async def purge_private_history(self, cutoff: datetime) -> int:
+        self._record("purge_private_history", cutoff=cutoff)
+        private = {c["id"] for c in self.chats.values() if c["type"] == "private"}
+        keep = [
+            m
+            for m in self.messages
+            if m["chat_id"] not in private
+            or m["sent_at"] >= cutoff
+            or m["deleted_at"] is not None
+            or m["edit_count"] > 0
+        ]
+        removed = len(self.messages) - len(keep)
+        self.messages = keep
+        return removed
+
+    async def clear_chat_history(self, chat_id: int) -> dict | None:
+        self._record("clear_chat_history", chat_id=chat_id)
+        chat = self.chats.get(chat_id)
+        if chat is None or chat["type"] != "private":
+            return None
+        gone = [m for m in self.messages if m["chat_id"] == chat_id]
+        blob_ids = {m["media_blob_id"] for m in gone}
+        for key in [k for k in self.edits if k[0] == chat_id]:
+            blob_ids |= {e["old_media_blob_id"] for e in self.edits.pop(key)}
+        self.messages = [m for m in self.messages if m["chat_id"] != chat_id]
+        used = {m["media_blob_id"] for m in self.messages}
+        used |= {e["old_media_blob_id"] for es in self.edits.values() for e in es}
+        used |= {c["photo_blob_id"] for c in self.chats.values()}
+        used |= {u["photo_blob_id"] for u in self.users.values()}
+        orphans = [i for i in blob_ids - used if i in self.blobs]
+        for i in orphans:
+            del self.blobs[i]
+        return {"messages": len(gone), "blobs": len(orphans)}
 
     async def estimate_purge(self, cutoff: datetime, keep_deleted: bool) -> dict | None:
         self._record("estimate_purge", cutoff=cutoff, keep_deleted=keep_deleted)

@@ -134,7 +134,7 @@ async def test_deleted_feed(authed_client, fake_repo):
     assert '<option value="-100">Grp</option>' in body and '<option value="-200">Other</option>' in body
     assert fake_repo.calls[-1] == (
         "deleted_messages",
-        {"before": None, "limit": 100, "filters": MessageFilters()},
+        {"before": None, "limit": 100, "filters": MessageFilters(hide_bots=True)},
     )
 
 
@@ -148,7 +148,7 @@ async def test_deleted_feed_keyset_and_filters(authed_client, fake_repo):
     assert r.text.count("<article") == 100
     assert "before_ts=" in r.text and "before_id=12" in r.text
     kwargs = fake_repo.calls[-1][1]
-    assert kwargs["filters"] == MessageFilters(q="gone", sender_id=7)
+    assert kwargs["filters"] == MessageFilters(q="gone", sender_id=7, hide_bots=True)
     assert (
         await authed_client.get("/changes?before_ts=2026-09-13T12:00:00%2B00:00")
     ).status_code == 422
@@ -166,7 +166,7 @@ async def test_deleted_feed_blank_filter_values_are_treated_as_absent(authed_cli
     r = await authed_client.get("/changes?q=&from=&chat=")
     assert r.status_code == 200
     kwargs = fake_repo.calls[-1][1]
-    assert kwargs["filters"] == MessageFilters()
+    assert kwargs["filters"] == MessageFilters(hide_bots=True)
 
 
 async def test_deleted_feed_blank_from_with_chat_selected(authed_client, fake_repo):
@@ -174,7 +174,7 @@ async def test_deleted_feed_blank_from_with_chat_selected(authed_client, fake_re
     r = await authed_client.get("/changes?q=&from=&chat=-1002190657950")
     assert r.status_code == 200
     kwargs = fake_repo.calls[-1][1]
-    assert kwargs["filters"] == MessageFilters(chat_id=-1002190657950)
+    assert kwargs["filters"] == MessageFilters(chat_id=-1002190657950, hide_bots=True)
 
 
 async def test_deleted_feed_filters_by_chat_id(authed_client, fake_repo):
@@ -185,7 +185,7 @@ async def test_deleted_feed_filters_by_chat_id(authed_client, fake_repo):
     assert body.count("<article") == 1 and 'id="m5"' in body
     assert '<option value="-200" selected>Other</option>' in body
     kwargs = fake_repo.calls[-1][1]
-    assert kwargs["filters"] == MessageFilters(chat_id=-200)
+    assert kwargs["filters"] == MessageFilters(chat_id=-200, hide_bots=True)
 
 
 async def test_search(authed_client, fake_repo):
@@ -242,11 +242,12 @@ async def test_deleted_feed_kind_checkboxes_default_to_both(authed_client, fake_
     seed_kinds_and_bots(fake_repo)
     r = await authed_client.get("/changes")
     body = r.text
-    assert body.count("<article") == 4
+    assert body.count("<article") == 3 and 'id="m7"' not in body  # the bot's message is hidden
     assert '<input type="checkbox" name="kind" value="groups" checked> chats' in body
     assert '<input type="checkbox" name="kind" value="channels" checked> channels' in body
-    assert '<input type="checkbox" name="nobots" value="1"> hide messages from bots' in body
-    assert fake_repo.calls[-1][1]["filters"] == MessageFilters()
+    assert '<input type="checkbox" name="kind" value="private" checked> private' in body
+    assert '<input type="checkbox" name="nobots" value="1" checked> hide messages from bots' in body
+    assert fake_repo.calls[-1][1]["filters"] == MessageFilters(hide_bots=True)
 
 
 async def test_deleted_feed_only_chats(authed_client, fake_repo):
@@ -255,7 +256,7 @@ async def test_deleted_feed_only_chats(authed_client, fake_repo):
     body = r.text
     assert 'id="m6"' not in body and 'id="m5"' in body and 'id="m2"' in body
     assert 'value="groups" checked' in body and 'value="channels">' in body
-    assert fake_repo.calls[-1][1]["filters"] == MessageFilters(chat_kind="groups")
+    assert fake_repo.calls[-1][1]["filters"] == MessageFilters(chat_kinds=("groups",), hide_bots=True)
 
 
 async def test_deleted_feed_only_channels(authed_client, fake_repo):
@@ -263,15 +264,40 @@ async def test_deleted_feed_only_channels(authed_client, fake_repo):
     r = await authed_client.get("/changes?kind=channels")
     assert r.text.count("<article") == 1 and 'id="m6"' in r.text
     assert 'value="groups">' in r.text and 'value="channels" checked' in r.text
-    assert fake_repo.calls[-1][1]["filters"] == MessageFilters(chat_kind="channels")
+    assert fake_repo.calls[-1][1]["filters"] == MessageFilters(chat_kinds=("channels",), hide_bots=True)
 
 
 async def test_deleted_feed_both_kinds_is_no_filter(authed_client, fake_repo):
     seed_kinds_and_bots(fake_repo)
-    r = await authed_client.get("/changes?kind=groups&kind=channels")
-    assert r.text.count("<article") == 4
-    assert fake_repo.calls[-1][1]["filters"] == MessageFilters()
+    r = await authed_client.get("/changes?kind=groups&kind=channels&kind=private")
+    assert r.text.count("<article") == 3
+    assert fake_repo.calls[-1][1]["filters"] == MessageFilters(hide_bots=True)
     assert (await authed_client.get("/changes?kind=users")).status_code == 422
+
+
+async def test_deleted_feed_shows_bots_when_the_box_is_unchecked(authed_client, fake_repo):
+    seed_kinds_and_bots(fake_repo)
+    r = await authed_client.get("/changes?nobots=0")  # what the form sends with the box cleared
+    assert r.text.count("<article") == 4 and 'id="m7"' in r.text
+    assert '<input type="checkbox" name="nobots" value="1"> hide messages from bots' in r.text
+    assert fake_repo.calls[-1][1]["filters"] == MessageFilters()
+
+
+async def test_deleted_feed_private_kind_alone_and_with_another(authed_client, fake_repo):
+    seed_kinds_and_bots(fake_repo)
+    fake_repo.add_chat(id=55, title="Bob", type="private")
+    fake_repo.add_message(chat_id=55, id=8, text="secret", deleted_at=NOW)
+    r = await authed_client.get("/changes?kind=private")
+    assert r.text.count("<article") == 1 and 'id="m8"' in r.text
+    assert fake_repo.calls[-1][1]["filters"] == MessageFilters(
+        chat_kinds=("private",), hide_bots=True
+    )
+    r = await authed_client.get("/changes?kind=private&kind=channels")
+    assert 'id="m8"' in r.text and 'id="m6"' in r.text and 'id="m5"' not in r.text
+    assert 'value="groups">' in r.text and 'value="private" checked' in r.text
+    assert fake_repo.calls[-1][1]["filters"] == MessageFilters(
+        chat_kinds=("channels", "private"), hide_bots=True
+    )
 
 
 async def test_deleted_feed_hide_bots(authed_client, fake_repo):
@@ -280,7 +306,7 @@ async def test_deleted_feed_hide_bots(authed_client, fake_repo):
     body = r.text
     assert 'id="m7"' not in body and 'id="m6"' not in body and 'id="m5"' in body
     assert 'name="nobots" value="1" checked' in body
-    assert fake_repo.calls[-1][1]["filters"] == MessageFilters(chat_kind="groups", hide_bots=True)
+    assert fake_repo.calls[-1][1]["filters"] == MessageFilters(chat_kinds=("groups",), hide_bots=True)
 
 
 async def test_deleted_feed_pagination_keeps_kind_and_nobots(authed_client, fake_repo):

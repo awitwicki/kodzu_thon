@@ -123,9 +123,12 @@ UPDATE messages SET deleted_at = $3
 WHERE chat_id = $1 AND id = ANY($2::bigint[]) AND deleted_at IS NULL
 """
 
+# Basic groups and private chats share one message id sequence (the account's own), and
+# their deletions arrive without a chat id.
 DELETE_GLOBAL = """
 UPDATE messages m SET deleted_at = $2 FROM chats c
-WHERE c.id = m.chat_id AND c.type = 'group' AND m.id = ANY($1::bigint[]) AND m.deleted_at IS NULL
+WHERE c.id = m.chat_id AND c.type IN ('group', 'private')
+  AND m.id = ANY($1::bigint[]) AND m.deleted_at IS NULL
 """
 
 INSERT_BLOB = """

@@ -19,8 +19,8 @@
   <label>Until (exclusive)<input type="date" name="until" value="{{ filters.until.date().isoformat() if filters.until else '' }}"></label>
   {% endif %}
   {% if show_kind is defined %}
-  {% for value, label in [("groups", "chats"), ("channels", "channels")] %}
-  <label class="check"><input type="checkbox" name="kind" value="{{ value }}"{% if filters.chat_kind in (none, value) %} checked{% endif %}> {{ label }}</label>
+  {% for value, label in [("groups", "chats"), ("channels", "channels"), ("private", "private")] %}
+  <label class="check"><input type="checkbox" name="kind" value="{{ value }}"{% if filters.chat_kinds is none or value in filters.chat_kinds %} checked{% endif %}> {{ label }}</label>
   {% endfor %}
   {% endif %}
   {% if show_hide_bots is defined %}

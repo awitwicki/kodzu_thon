@@ -43,9 +43,26 @@ def test_chat_snapshot_channel_and_supergroup():
     assert chat_snapshot(make_supergroup(id=124)).type == "supergroup"
 
 
-def test_chat_snapshot_rejects_user():
+def test_chat_snapshot_of_a_user_is_a_private_chat_named_after_them():
+    snap = chat_snapshot(make_user(id=7, photo_id=777))
+    assert snap == ChatSnapshot(
+        id=7, type="private", title="Ann Lee", username="ann", photo_id=777
+    )
+    nameless = chat_snapshot(make_user(first_name=None, last_name=None, username=None))
+    assert nameless.title is None
+
+
+def test_chat_snapshot_rejects_other_entities():
     with pytest.raises(TypeError):
-        chat_snapshot(make_user())
+        chat_snapshot(object())
+
+
+def test_extract_private_message_uses_the_peer_as_chat():
+    peer = make_user(id=7)
+    msg = make_message(id=10, text="psst", peer=types.PeerUser(7))
+    rec = extract_message(msg, peer, peer, max_media_bytes=MAX)
+    assert rec.chat.id == 7 and rec.chat.type == "private"
+    assert rec.sender_user.id == 7 and rec.topic_id is None
 
 
 def test_user_snapshot():

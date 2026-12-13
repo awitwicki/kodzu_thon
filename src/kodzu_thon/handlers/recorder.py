@@ -1,6 +1,8 @@
-"""Records every group/supergroup/channel message, edit and deletion the account
-sees. Private chats and the bot's own commands are skipped. All work is handed
-to ctx.message_store / ctx.media_fetcher; nothing blocks the event loop here."""
+"""Records every message, edit and deletion the account sees: groups, supergroups,
+channels and (unless RECORD_PRIVATE_CHATS is off) private chats. The bot's own commands
+are skipped, and so are messages from bots and private chats with bots unless
+RECORD_BOT_MESSAGES is on. All work is handed to ctx.message_store /
+ctx.media_fetcher; nothing blocks the event loop here."""
 
 import sys
 from datetime import UTC, datetime
@@ -28,13 +30,30 @@ async def _resolve(event):
     return chat, sender
 
 
+def _is_bot(entity) -> bool:
+    return isinstance(entity, types.User) and bool(entity.bot)
+
+
+async def _recordable(event, ctx):
+    """(chat, sender) when the event's message is to be recorded, else None."""
+    if _is_own_command(event, ctx):
+        return None
+    if event.is_private and not ctx.settings.record_private_chats:
+        return None
+    chat, sender = await _resolve(event)
+    if chat is None:
+        return None
+    if not ctx.settings.record_bot_messages and (_is_bot(sender) or _is_bot(chat)):
+        return None
+    return chat, sender
+
+
 async def _new_message_logic(event, ctx) -> None:
     try:
-        if event.is_private or _is_own_command(event, ctx):
+        parties = await _recordable(event, ctx)
+        if parties is None:
             return
-        chat, sender = await _resolve(event)
-        if chat is None:
-            return
+        chat, sender = parties
         rec = extract_message(
             event.message, chat, sender, max_media_bytes=ctx.settings.record_media_max_bytes
         )
@@ -48,11 +67,10 @@ async def _new_message_logic(event, ctx) -> None:
 
 async def _edited_logic(event, ctx) -> None:
     try:
-        if event.is_private or _is_own_command(event, ctx):
+        parties = await _recordable(event, ctx)
+        if parties is None:
             return
-        chat, sender = await _resolve(event)
-        if chat is None:
-            return
+        chat, sender = parties
         rec = extract_message(
             event.message, chat, sender, max_media_bytes=ctx.settings.record_media_max_bytes
         )

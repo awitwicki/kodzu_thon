@@ -87,7 +87,7 @@ async def test_purge_rejects_bad_hours(authed_client, fake_repo, app, hours):
 
 
 async def test_read_only_role_disables_and_refuses(authed_client, fake_repo, app):
-    fake_repo.rights = {"can_purge": False, "can_vacuum": False}
+    fake_repo.rights = {"can_purge": False, "can_delete_messages": False, "can_vacuum": False}
     page = await authed_client.get("/storage")
     assert "is read-only" in page.text and "owner of the media table" in page.text
     assert page.text.count("disabled") >= 3
@@ -148,3 +148,10 @@ async def test_page_says_when_the_automatic_purge_runs(authed_client, app):
     assert "Runs automatically every night at 04:00" in (await authed_client.get("/storage")).text
     app.state.settings = dataclasses.replace(app.state.settings, auto_purge_at=None)
     assert "Automatic nightly purge is off" in (await authed_client.get("/storage")).text
+
+
+async def test_storage_page_shows_whole_database_size_and_message_count(authed_client, fake_repo):
+    seed_purge_scenario(fake_repo)  # 21 bytes of blobs (+1000 in the fake), 4 messages
+    body = (await authed_client.get("/storage")).text
+    assert "Whole database: 1021 B on disk, about 4 messages." in body
+    assert "private chat messages older than 24 hours" in body

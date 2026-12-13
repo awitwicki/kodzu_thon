@@ -18,7 +18,7 @@ DOWNLOADABLE_MEDIA_TYPES = frozenset(
 @dataclass(frozen=True)
 class ChatSnapshot:
     id: int
-    type: str  # 'group' | 'supergroup' | 'channel'
+    type: str  # 'group' | 'supergroup' | 'channel' | 'private'
     title: str | None
     username: str | None
     photo_id: int | None
@@ -75,7 +75,7 @@ class EditRecord:
 
 @dataclass(frozen=True)
 class DeletionRecord:
-    chat_id: int | None  # None for basic groups: Telegram does not say which chat
+    chat_id: int | None  # None for basic groups and private chats: Telegram does not say which
     message_ids: tuple[int, ...]
     observed_at: datetime
 
@@ -120,6 +120,16 @@ def _photo_id(photo: Any) -> int | None:
 
 
 def chat_snapshot(entity: Any) -> ChatSnapshot:
+    if isinstance(entity, types.User):
+        # A private chat is stored under the other person's user id, titled with their name.
+        name = " ".join(p for p in (entity.first_name, entity.last_name) if p)
+        return ChatSnapshot(
+            id=entity.id,
+            type="private",
+            title=name or None,
+            username=entity.username,
+            photo_id=_photo_id(entity.photo),
+        )
     if isinstance(entity, types.Chat):
         chat_type = "group"
     elif isinstance(entity, types.Channel):

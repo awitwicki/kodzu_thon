@@ -5,6 +5,7 @@
   <section class="feed">
     <h1>{{ chat.title or chat.id }} <span class="badge">{{ chat.type }}</span></h1>
     <p class="muted">{% if chat.username %}@{{ chat.username }} - {% endif %}id {{ chat.id }}</p>
+    {% if cleared is not none %}<p class="note">History cleared: {{ cleared | num }} messages removed from the archive.</p>{% endif %}
     {% if chat.is_forum %}
     <nav class="topics">
       <a href="/chats/{{ chat.id }}"{% if not filters.topic_id %} class="current"{% endif %}>All topics</a>
@@ -21,5 +22,16 @@
   </section>
   <aside class="side-filters">{% include "filters.html" %}</aside>
   <aside class="side-chart">{% include "activity_chart.html" %}</aside>
+  {% if chat.type == "private" %}
+  <aside class="side-danger">
+    <form method="post" action="/chats/{{ chat.id }}/clear">
+      <input type="hidden" name="csrf_token" value="{{ session.csrf_token }}">
+      <p class="muted">Private chats keep one day of history; deleted and edited messages stay until cleared.</p>
+      <p><label class="check"><input type="checkbox" name="confirm" value="1" required> Delete everything recorded from this chat, permanently</label></p>
+      {% if not can_clear %}<p class="note">The web database role cannot delete messages.</p>{% endif %}
+      <button type="submit"{% if not can_clear %} disabled{% endif %}>Clear history</button>
+    </form>
+  </aside>
+  {% endif %}
 </div>
 {% endblock %}

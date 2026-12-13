@@ -3,6 +3,7 @@ from zoneinfo import ZoneInfo
 
 from kodzu_thon.web.repository import MessageFilters
 from tests.unit.web.fake_repo import NOW
+from tests.unit.web.helpers import csrf_from
 
 WARSAW = ZoneInfo("Europe/Warsaw")
 
@@ -365,3 +366,76 @@ async def test_permalink_and_feeds_show_topic(authed_client, fake_repo):
     assert '<a href="/chats/-400?topic=5">News &lt;b&gt;</a> - message 11' in body
     body = (await authed_client.get("/changes")).text
     assert '<a href="/chats/-400">Forum</a> &rsaquo; <a href="/chats/-400?topic=9">topic #9</a>' in body
+
+
+def seed_private(fake_repo):
+    fake_repo.add_chat(id=55, title="Bob", type="private")
+    fake_repo.add_blob(id=70, data=b"xx")
+    fake_repo.add_message(chat_id=55, id=1, text="one", media_type="photo", media_blob_id=70)
+    fake_repo.add_message(chat_id=55, id=2, text="two", deleted_at=NOW)
+    fake_repo.add_edit(55, 1, old_text="0ne")
+    return fake_repo
+
+
+async def clear(client, chat_id, **data):
+    token = csrf_from((await client.get(f"/chats/{chat_id}")).text)
+    return await client.post(f"/chats/{chat_id}/clear", data={"csrf_token": token, **data})
+
+
+async def test_private_chat_page_has_a_clear_history_button(authed_client, fake_repo):
+    seed(fake_repo)
+    seed_private(fake_repo)
+    body = (await authed_client.get("/chats/55")).text
+    assert 'action="/chats/55/clear"' in body and "Clear history</button>" in body
+    assert "/clear" not in (await authed_client.get("/chats/-100")).text
+
+
+async def test_clear_history_removes_everything_of_that_chat_only(authed_client, fake_repo):
+    seed(fake_repo)
+    seed_private(fake_repo)
+    fake_repo.add_message(chat_id=-100, id=9, text="stays")
+    r = await clear(authed_client, 55, confirm="1")
+    assert r.status_code == 303 and r.headers["location"] == "/chats/55?cleared=2"
+    assert [(m["chat_id"], m["id"]) for m in fake_repo.messages] == [(-100, 9)]
+    assert (55, 1) not in fake_repo.edits and 70 not in fake_repo.blobs
+    assert 55 in fake_repo.chats
+    page = await authed_client.get(r.headers["location"])
+    assert "History cleared: 2 messages removed" in page.text
+
+
+async def test_clear_history_needs_confirmation_csrf_and_login(authed_client, client, fake_repo):
+    seed_private(fake_repo)
+    assert (await clear(authed_client, 55)).status_code == 422
+    r = await authed_client.post("/chats/55/clear", data={"confirm": "1"})
+    assert r.status_code == 403
+    assert len(fake_repo.messages) == 2
+
+
+async def test_clear_history_is_refused_for_an_anonymous_session(client, fake_repo):
+    seed_private(fake_repo)
+    token = csrf_from((await client.get("/login")).text)  # anonymous session + its token
+    r = await client.post("/chats/55/clear", data={"csrf_token": token, "confirm": "1"})
+    assert r.status_code == 303 and r.headers["location"] == "/login"
+    assert len(fake_repo.messages) == 2
+
+
+async def test_clear_history_only_exists_for_private_chats(authed_client, fake_repo):
+    seed(fake_repo)
+    seed_private(fake_repo)
+    fake_repo.add_message(chat_id=-100, id=9, text="stays")
+    token = csrf_from((await authed_client.get("/chats/55")).text)
+    for chat_id in (-100, 12345):
+        r = await authed_client.post(
+            f"/chats/{chat_id}/clear", data={"csrf_token": token, "confirm": "1"}
+        )
+        assert r.status_code == 404
+    assert len(fake_repo.messages) == 3
+
+
+async def test_clear_history_without_delete_rights(authed_client, fake_repo):
+    seed_private(fake_repo)
+    fake_repo.rights = {"can_purge": True, "can_delete_messages": False, "can_vacuum": True}
+    body = (await authed_client.get("/chats/55")).text
+    assert "cannot delete messages" in body and "disabled>Clear history" in body
+    assert (await clear(authed_client, 55, confirm="1")).status_code == 403
+    assert len(fake_repo.messages) == 2

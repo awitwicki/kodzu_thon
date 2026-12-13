@@ -252,6 +252,8 @@ async def test_deletion_in_channel_and_global():
     )
     assert conn.args_for(ms.DELETE_IN_CHAT) == [(CHAT.id, [1, 2], NOW)]
     assert conn.args_for(ms.DELETE_GLOBAL) == [([500], NOW)]
+    # no chat id: basic groups and private chats, which share one message id sequence
+    assert "c.type IN ('group', 'private')" in ms.DELETE_GLOBAL
 
 
 async def test_blob_is_inserted_and_attached():

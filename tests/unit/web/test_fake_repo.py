@@ -174,3 +174,13 @@ async def test_fake_purge_without_keep_deleted_removes_deleted_media_too():
     out = await repo.purge_media_batch(cutoff, False)
     assert out["blobs"] == 3 and out["messages"] == 3  # blobs 1, 2, 6; messages 1, 2, 4
     assert sorted(repo.blobs) == [3, 4, 5]
+
+
+async def test_fake_shared_members_ignore_private_chats():
+    repo = FakeRepository()
+    repo.add_user(id=7)
+    repo.add_chat(id=-1, type="supergroup")
+    repo.add_chat(id=7, type="private")
+    repo.add_message(chat_id=-1, id=1, sender_user_id=7)
+    repo.add_message(chat_id=7, id=2, sender_user_id=7)
+    assert await repo.shared_members() == []

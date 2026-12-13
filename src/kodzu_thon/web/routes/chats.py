@@ -3,7 +3,8 @@
 from typing import Annotated
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, HTTPException, Path, Query, Request
+from fastapi import APIRouter, Depends, Form, HTTPException, Path, Query, Request
+from fastapi.responses import RedirectResponse
 
 from kodzu_thon.web import auth
 from kodzu_thon.web.chart import activity_chart
@@ -16,7 +17,7 @@ from kodzu_thon.web.routes.common import (
     next_page_url,
     paginate,
 )
-from kodzu_thon.web.security import SessionDep
+from kodzu_thon.web.security import CsrfDep, SessionDep, require_authed
 from kodzu_thon.web.textfmt import group_albums
 
 router = APIRouter()
@@ -37,6 +38,7 @@ async def chat_timeline(
     filters: ChatFiltersDep,
     limit: LimitDep,
     before: Annotated[int | None, Query(ge=1)] = None,
+    cleared: Annotated[int | None, Query(ge=0)] = None,
 ):
     chat = await repo.get_chat(chat_id)
     if chat is None:
@@ -50,6 +52,9 @@ async def chat_timeline(
         activity,
         start=chart_since.date(),
         end=auth.utcnow().astimezone(ZoneInfo(timezone)).date(),
+    )
+    can_clear = (
+        chat["type"] == "private" and (await repo.maintenance_rights())["can_delete_messages"]
     )
     rows = await repo.chat_messages(chat_id, before_id=before, limit=limit, filters=filters)
     page, last = paginate(rows, limit)
@@ -67,4 +72,29 @@ async def chat_timeline(
         topics=topics,
         topic=topic,
         chart=chart,
+        can_clear=can_clear,
+        cleared=cleared,
     )
+
+
+# CsrfDep alone accepts the anonymous session /login hands out, hence require_authed too.
+@router.post("/chats/{chat_id}/clear", dependencies=[Depends(require_authed)])
+async def clear_private_chat(
+    session: CsrfDep,
+    repo: RepoDep,
+    chat_id: Annotated[int, Path()],
+    confirm: Annotated[str | None, Form()] = None,
+):
+    """Remove everything recorded from one private chat, deleted and edited messages
+    included. Other chat types keep their history: there is no route to clear them."""
+    chat = await repo.get_chat(chat_id)
+    if chat is None or chat["type"] != "private":
+        raise HTTPException(status_code=404)
+    if not (await repo.maintenance_rights())["can_delete_messages"]:
+        raise HTTPException(status_code=403)
+    if confirm != "1":
+        raise HTTPException(status_code=422)
+    result = await repo.clear_chat_history(chat_id)
+    if result is None:
+        raise HTTPException(status_code=404)
+    return RedirectResponse(f"/chats/{chat_id}?cleared={result['messages']}", status_code=303)

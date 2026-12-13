@@ -58,6 +58,8 @@ def fake_settings():
     s.bio_update_interval_s = 300
     s.database_url = "postgresql://kodzuthon:pw@postgres:5432/kodzu_messages"
     s.record_media_max_bytes = 5 * 1024 * 1024
+    s.record_private_chats = True
+    s.record_bot_messages = False
     return s
 
 

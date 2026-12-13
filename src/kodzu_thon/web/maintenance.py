@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 from kodzu_thon.web import auth
 
 AUTO_PURGE_HOURS = 24  # the nightly purge uses the page's defaults: this age, deleted media kept
+PRIVATE_HISTORY_HOURS = 24  # private chats keep this much; older unchanged messages go nightly
 _MAX_SLEEP = 3600.0  # re-read the clock at least hourly, so a clock change cannot skew a night
 
 
@@ -23,6 +24,7 @@ class Job:
     blobs: int = 0
     bytes: int = 0
     messages: int = 0
+    private_messages: int | None = None  # private-chat messages removed; None = step not run
     error: str | None = None
     scheduled: bool = False  # started by the nightly schedule, not from the page
 
@@ -37,9 +39,19 @@ class Maintenance:
         return self._task is not None and not self._task.done()
 
     def start_purge(
-        self, repo, cutoff: datetime, keep_deleted: bool, *, scheduled: bool = False
+        self,
+        repo,
+        cutoff: datetime,
+        keep_deleted: bool,
+        *,
+        scheduled: bool = False,
+        private_cutoff: datetime | None = None,
     ) -> bool:
-        return self._start("purge", self._purge(repo, cutoff, keep_deleted), scheduled=scheduled)
+        """`private_cutoff`: first drop private-chat messages older than it that were neither
+        deleted nor edited, so the media purge that follows takes their media as well."""
+        return self._start(
+            "purge", self._purge(repo, cutoff, keep_deleted, private_cutoff), scheduled=scheduled
+        )
 
     def start_vacuum(self, repo) -> bool:
         return self._start("vacuum", self._vacuum(repo))
@@ -76,8 +88,12 @@ class Maintenance:
         finally:
             job.finished_at = auth.utcnow()
 
-    async def _purge(self, repo, cutoff: datetime, keep_deleted: bool) -> None:
+    async def _purge(
+        self, repo, cutoff: datetime, keep_deleted: bool, private_cutoff: datetime | None
+    ) -> None:
         job = self.job
+        if private_cutoff is not None:
+            job.private_messages = await repo.purge_private_history(private_cutoff)
         last_id = 0
         while True:
             out = await repo.purge_media_batch(cutoff, keep_deleted, after_id=last_id)
@@ -107,15 +123,28 @@ def next_run(now: datetime, at: time, tz: ZoneInfo) -> datetime:
 
 
 async def run_scheduled_purge(maintenance: Maintenance, repo) -> bool:
-    """Start the nightly purge with the page's defaults. False = skipped (and logged)."""
-    if not (await repo.maintenance_rights())["can_purge"]:
+    """Start the nightly purge: trim private chat history, then purge media with the page's
+    defaults. False = skipped (and logged)."""
+    rights = await repo.maintenance_rights()
+    if not rights["can_purge"]:
         _log("nightly purge skipped: the web database role cannot delete media")
         return False
-    cutoff = auth.utcnow() - timedelta(hours=AUTO_PURGE_HOURS)
-    if not maintenance.start_purge(repo, cutoff, True, scheduled=True):
+    now = auth.utcnow()
+    private_cutoff = None
+    if rights["can_delete_messages"]:
+        private_cutoff = now - timedelta(hours=PRIVATE_HISTORY_HOURS)
+    else:
+        _log("private chat history not trimmed: the web database role cannot delete messages")
+    cutoff = now - timedelta(hours=AUTO_PURGE_HOURS)
+    if not maintenance.start_purge(
+        repo, cutoff, True, scheduled=True, private_cutoff=private_cutoff
+    ):
         _log("nightly purge skipped: another maintenance job is running")
         return False
-    _log(f"nightly purge started (media older than {AUTO_PURGE_HOURS}h, deleted kept)")
+    _log(
+        f"nightly purge started (media older than {AUTO_PURGE_HOURS}h, deleted kept; "
+        f"private chat history older than {PRIVATE_HISTORY_HOURS}h)"
+    )
     return True
 
 
