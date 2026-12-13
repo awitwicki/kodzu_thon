@@ -35,6 +35,9 @@ async def chats_graph(
             request, "graph.html", session=session, graph=None, error=cache.error, as_of=None
         )
     selected = set(chat or ())
+    # One chat alone shares nobody with itself: it is drawn as a star with the other chats
+    # of its members around it.
+    centre = next(iter(selected)) if len(selected) == 1 else None
     chats = {c["id"]: c["title"] for c in await repo.list_chats()}
     rows = [
         {
@@ -52,10 +55,18 @@ async def chats_graph(
         "graph.html",
         session=session,
         graph=shared_members_graph(
-            focus(rows, selected=selected, neighbours=near, min_chats=min_chats), chats
+            focus(
+                rows, selected=selected, neighbours=near or centre is not None, min_chats=min_chats
+            ),
+            chats,
+            centre=centre,
         ),
         options=chat_options(rows, chats),
         selected=selected,
+        selected_chats=sorted(
+            ({"id": cid, "title": chats.get(cid) or str(cid)} for cid in selected),
+            key=lambda c: (c["title"].casefold(), c["id"]),
+        ),
         near=near,
         min_chats=min_chats,
         nodots=nodots,

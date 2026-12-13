@@ -142,11 +142,20 @@ Design spec: `docs/superpowers/specs/2026-09-13-message-archive-design.md`.
   graph is being computed.
   The page narrows the cached rows per request (`graph.focus`, no SQL): `chat=` (repeated)
   shows only those chats, `near=1` adds the other chats of their members, `min=N` keeps
-  people in at least N shown chats, `nodots=1` drops the dots. `graph.chat_options` feeds
+  people in at least N shown chats, `nodots=1` drops the dots. Exactly one `chat=` is a star
+  (`shared_members_graph(centre=)`, `_layout_star`): that chat in the middle, the other chats
+  of its members on rings around it, each numbered by what it shares with the centre. A chat's
+  circle links to that star (`/graph?chat=ID`), not to the chat; the chosen chats' pages are
+  linked above the picture ("Open chat") and from the tables. With at most `graph.NAMED_DOTS`
+  people to draw, each is a named row of a list instead of a bare dot. `graph.chat_options` feeds
   the chooser from the unfocused rows. Under the picture a People table names everyone
   (first `routes/graph.py: PEOPLE_LIMIT` rows). `static/graph.js` (nonce, like the chat
   picker) zooms and pans by rewriting the SVG `viewBox` and adds a filter box over the chat
-  list; the page works without it.
+  list; the page works without it. Zooming spreads nodes apart without enlarging them: every
+  node is a `translate` group holding a `.unzoom` group that CSS scales by `--unzoom`, which
+  the script sets on the svg through CSSOM (allowed by the CSP, unlike style attributes);
+  lines use `vector-effect="non-scaling-stroke"`. The script also shows people's names (class
+  `names` on the svg) once no more than `NAMES_IN_VIEW` dots are in view.
 - `/storage` purges stored media and hands the disk space back (`web/routes/storage.py`,
   `web/maintenance.py`, `templates/storage.html`). The purge removes blobs older than N hours
   (default 24) that no kept message points at; by default media of messages deleted in

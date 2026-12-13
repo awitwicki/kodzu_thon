@@ -4,7 +4,10 @@ A member of a chat is a user who has sent at least one recorded message there. C
 placed by a small force simulation in which chats sharing more members pull closer; the
 people shared by one particular set of chats are then drawn as a cluster of dots at the
 middle of those chats, with one line from the cluster to each of them. Everything is
-deterministic: the same archive always draws the same picture."""
+deterministic: the same archive always draws the same picture.
+
+With one chat chosen the picture is a star instead (`centre`): that chat in the middle and
+the chats its members also wrote in on rings around it, the ones sharing most closest."""
 
 import math
 from collections import defaultdict
@@ -16,6 +19,11 @@ MAX_DOTS = 400  # people drawn; the counts and the table always cover everyone
 DOT_SPACING = 7.5
 GOLDEN_ANGLE = math.pi * (3 - math.sqrt(5))
 ITERATIONS = 300
+# With this few people to draw, each is a named row of a small list instead of a bare dot.
+NAMED_DOTS = 40
+NAME_ROWS, NAME_ROW_HEIGHT, NAME_COLUMN_WIDTH = 10, 17, 150
+NAME_LENGTH = 22
+RING_STEP = 10  # the star's n-th ring holds n * RING_STEP chats
 
 
 def _layout_chats(chat_ids: list[int], weights: dict[tuple[int, int], int]) -> dict[int, tuple]:
@@ -60,6 +68,58 @@ def _layout_chats(chat_ids: list[int], weights: dict[tuple[int, int], int]) -> d
     }
 
 
+def _layout_star(centre: int, others: list[int]) -> dict[int, tuple]:
+    """`centre` in the middle, `others` (closest first) on rings around it."""
+    pos = {centre: (WIDTH / 2, HEIGHT / 2)}
+    rings, left = [], list(others)
+    while left:
+        size = RING_STEP * (len(rings) + 1)
+        rings.append(left[:size])
+        left = left[size:]
+    reach_x, reach_y = WIDTH / 2 - PADDING, HEIGHT / 2 - PADDING
+    for number, ring in enumerate(rings, start=1):
+        # Half a step of headroom keeps the first ring clear of the centre's own label.
+        share = (number + 0.5) / (len(rings) + 0.5)
+        for i, cid in enumerate(ring):
+            # Every other ring is turned half a step, so labels do not stack along a spoke.
+            angle = 2 * math.pi * (i + 0.5 * (number % 2 == 0)) / len(ring)
+            pos[cid] = (
+                WIDTH / 2 + reach_x * share * math.cos(angle),
+                HEIGHT / 2 + reach_y * share * math.sin(angle),
+            )
+    return pos
+
+
+def _short(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def _dot_offsets(count: int, named: bool) -> list[tuple[float, float]]:
+    """Where a cluster's people go around its middle, as (dx, dy).
+
+    Named: a list, NAME_ROWS to a column. Otherwise a sunflower spiral of bare dots."""
+    if not named:
+        return [
+            (
+                DOT_SPACING * math.sqrt(i) * math.cos(i * GOLDEN_ANGLE),
+                DOT_SPACING * math.sqrt(i) * math.sin(i * GOLDEN_ANGLE),
+            )
+            for i in range(count)
+        ]
+    columns = math.ceil(count / NAME_ROWS)
+    offsets = []
+    for i in range(count):
+        column, row = divmod(i, NAME_ROWS)
+        in_column = min(NAME_ROWS, count - column * NAME_ROWS)
+        offsets.append(
+            (
+                (column - (columns - 1) / 2) * NAME_COLUMN_WIDTH,
+                (row - (in_column - 1) / 2) * NAME_ROW_HEIGHT,
+            )
+        )
+    return offsets
+
+
 def _user_chats(rows: list[dict]) -> dict[int, set[int]]:
     result: dict[int, set[int]] = defaultdict(set)
     for row in rows:
@@ -102,9 +162,12 @@ def focus(
     ]
 
 
-def shared_members_graph(rows: list[dict], chats: dict[int, str]) -> dict:
+def shared_members_graph(rows: list[dict], chats: dict[int, str], centre: int | None = None) -> dict:
     """`rows`: one {user_id, chat_id, name} per (person, chat they wrote in), only for people
-    seen in two or more chats (Repository.shared_members). `chats`: id -> title."""
+    seen in two or more chats (Repository.shared_members). `chats`: id -> title.
+
+    `centre`: draw a star around this chat (the rows are then its members', see `focus`);
+    every other chat's number becomes how many people it shares with the centre."""
     user_chats: dict[int, set[int]] = defaultdict(set)
     names: dict[int, str] = {}
     for row in rows:
@@ -121,7 +184,18 @@ def shared_members_graph(rows: list[dict], chats: dict[int, str]) -> dict:
             weights[pair] += 1
     chat_ids = sorted(shared_per_chat)
     title = {cid: chats.get(cid) or str(cid) for cid in chat_ids}
-    pos = _layout_chats(chat_ids, weights) if chat_ids else {}
+    if centre not in shared_per_chat:
+        centre = None
+
+    def with_centre(cid: int) -> int:
+        return weights[(min(cid, centre), max(cid, centre))]
+
+    if centre is not None:
+        others = sorted((c for c in chat_ids if c != centre), key=lambda c: (-with_centre(c), c))
+        pos = _layout_star(centre, others)
+    else:
+        pos = _layout_chats(chat_ids, weights) if chat_ids else {}
+    named = min(len(user_chats), MAX_DOTS) <= NAMED_DOTS
 
     # People sharing exactly the same set of chats form one cluster. Most-connected first,
     # so when the archive has more people than MAX_DOTS the ones left out are the least so.
@@ -144,31 +218,43 @@ def shared_members_graph(rows: list[dict], chats: dict[int, str]) -> dict:
                 "label": f"{len(members)} shared by {chat_names}",
             }
         )
-        for i, user_id in enumerate(members[: max(budget, 0)]):
-            radius, angle = DOT_SPACING * math.sqrt(i), i * GOLDEN_ANGLE
+        drawn = members[: max(budget, 0)]
+        for user_id, (dx, dy) in zip(drawn, _dot_offsets(len(drawn), named), strict=True):
             dots.append(
                 {
                     "user_id": user_id,
-                    "x": round(cx + radius * math.cos(angle), 1),
-                    "y": round(cy + radius * math.sin(angle), 1),
+                    "x": round(cx + dx, 1),
+                    "y": round(cy + dy, 1),
+                    "name": _short(names[user_id], NAME_LENGTH),
                     "label": f"{names[user_id]}: {chat_names}",
                 }
             )
         budget -= len(members)
 
-    biggest = max(shared_per_chat.values(), default=1)
+    def shown(cid: int) -> int:
+        return shared_per_chat[cid] if centre is None or cid == centre else with_centre(cid)
+
+    def hint(cid: int) -> str:
+        if centre is None or cid == centre:
+            return f"{title[cid]}: {shared_per_chat[cid]} members also in other chats"
+        return f"{title[cid]}: {with_centre(cid)} members shared with {title[centre]}"
+
+    biggest = max((shown(cid) for cid in chat_ids), default=1)
     return {
         "width": WIDTH,
         "height": HEIGHT,
+        "centre": None if centre is None else {"id": centre, "title": title[centre]},
+        "named": named,
         "chats": [
             {
                 "id": cid,
                 "title": title[cid],
-                "short_title": title[cid] if len(title[cid]) <= 24 else title[cid][:23] + "…",
+                "short_title": _short(title[cid], 24),
                 "x": round(pos[cid][0], 1),
                 "y": round(pos[cid][1], 1),
-                "r": round(9 + 13 * math.sqrt(shared_per_chat[cid] / biggest), 1),
-                "shared": shared_per_chat[cid],
+                "r": round(9 + 13 * math.sqrt(shown(cid) / biggest), 1),
+                "shared": shown(cid),
+                "hint": hint(cid),
             }
             for cid in chat_ids
         ],

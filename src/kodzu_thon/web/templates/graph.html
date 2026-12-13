@@ -8,7 +8,7 @@
 {% elif not options %}
 <p class="muted">Nobody has written in more than one recorded chat yet.</p>
 {% else %}
-<p class="muted">{{ graph.people | num }} people wrote in two or more of {{ graph.chats | length }} chats. Each dot is a person, sitting between the chats they share; a chat's number is how many of its members are also elsewhere. Bots and your own account are left out. Hover for names, click a dot or a chat to open it. Computed {{ as_of | localtime }}, refreshed every few hours.{% if not nodots and graph.people_drawn < graph.people %} Showing the {{ graph.people_drawn }} most connected people as dots; the lines and the tables count everyone.{% endif %}</p>
+<p class="muted">{% if graph.centre %}{{ graph.people | num }} people from {{ graph.centre.title }} also wrote in {{ graph.chats | length - 1 }} other chats. Each dot is a person, sitting between the chats they share; a chat's number is how many people it shares with {{ graph.centre.title }}.{% else %}{{ graph.people | num }} people wrote in two or more of {{ graph.chats | length }} chats. Each dot is a person, sitting between the chats they share; a chat's number is how many of its members are also elsewhere.{% endif %} Bots and your own account are left out. Click a chat to see only it and the chats it shares people with; click a dot to open that person. {% if graph.named %}Everyone is named.{% else %}Zoom in to spread the dots apart and see their names.{% endif %} Computed {{ as_of | localtime }}, refreshed every few hours.{% if not nodots and graph.people_drawn < graph.people %} Showing the {{ graph.people_drawn }} most connected people as dots; the lines and the tables count everyone.{% endif %}</p>
 {# static/graph.js adds zooming to the picture and a type-to-filter box to the chat list;
    without it the page works the same, just without those two. #}
 <details class="graph-focus"{% if focused or nodots %} open{% endif %}>
@@ -26,32 +26,35 @@
       <button type="submit">Show</button>
       {% if focused or nodots %}<a href="/graph">Show everything</a>{% endif %}
     </div>
-    <p class="muted">No chat ticked means all of them.</p>
+    <p class="muted">No chat ticked means all of them. One chat alone is shown with the other chats of its members.</p>
   </form>
 </details>
 <script nonce="{{ csp_nonce() }}" src="/static/graph.js" defer></script>
 {% if not graph.chats %}
-<p class="note">Nobody matches this choice.{% if selected | length == 1 and not near %} One chat alone shares nobody: choose a second one, or tick "also show the other chats of their members".{% endif %}</p>
+<p class="note">Nobody matches this choice.</p>
 {% else %}
+{% if selected_chats %}<p class="graph-open">Open chat: {% for c in selected_chats %}<a href="/chats/{{ c.id }}">{{ c.title }}</a>{% if not loop.last %}, {% endif %}{% endfor %}</p>{% endif %}
 <div class="graph">
-  <svg data-zoom viewBox="0 0 {{ graph.width }} {{ graph.height }}" role="img" aria-label="Graph of {{ graph.chats | length }} chats linked by {{ graph.people }} shared members">
+  <svg data-zoom{% if graph.named %} class="names" data-names="always"{% endif %} viewBox="0 0 {{ graph.width }} {{ graph.height }}" role="img" aria-label="Graph of {{ graph.chats | length }} chats linked by {{ graph.people }} shared members">
     {% for c in graph.clusters %}
     <g class="cluster">
       <title>{{ c.label }}</title>
-      {% for l in c.lines %}<line class="link" x1="{{ l.x1 }}" y1="{{ l.y1 }}" x2="{{ l.x2 }}" y2="{{ l.y2 }}" stroke-width="{{ c.width }}"/>{% endfor %}
+      {% for l in c.lines %}<line class="link" vector-effect="non-scaling-stroke" x1="{{ l.x1 }}" y1="{{ l.y1 }}" x2="{{ l.x2 }}" y2="{{ l.y2 }}" stroke-width="{{ c.width }}"/>{% endfor %}
     </g>
     {% endfor %}
     {% if not nodots %}
     {% for d in graph.dots %}
-    <a href="/users/{{ d.user_id }}"><circle class="person" cx="{{ d.x }}" cy="{{ d.y }}" r="3.2"><title>{{ d.label }}</title></circle></a>
+    <a class="dot" href="/users/{{ d.user_id }}" transform="translate({{ d.x }} {{ d.y }})" data-x="{{ d.x }}" data-y="{{ d.y }}"><title>{{ d.label }}</title><g class="unzoom"><circle class="person" r="3.2"/><text class="name" x="7" y="4">{{ d.name }}</text></g></a>
     {% endfor %}
     {% endif %}
     {% for c in graph.chats %}
-    <a class="chat" href="/chats/{{ c.id }}">
-      <title>{{ c.title }}: {{ c.shared }} members also in other chats</title>
-      <circle cx="{{ c.x }}" cy="{{ c.y }}" r="{{ c.r }}"/>
-      <text class="count" x="{{ c.x }}" y="{{ c.y + 4 }}">{{ c.shared }}</text>
-      <text x="{{ c.x }}" y="{{ c.y + c.r + 15 }}">{{ c.short_title }}</text>
+    <a class="chat{% if graph.centre and graph.centre.id == c.id %} centre{% endif %}" href="/graph?chat={{ c.id }}{% if nodots %}&amp;nodots=1{% endif %}" transform="translate({{ c.x }} {{ c.y }})">
+      <title>{{ c.hint }}. Click to focus on it.</title>
+      <g class="unzoom">
+        <circle r="{{ c.r }}"/>
+        <text class="count" y="4">{{ c.shared }}</text>
+        <text y="{{ c.r + 15 }}">{{ c.short_title }}</text>
+      </g>
     </a>
     {% endfor %}
   </svg>

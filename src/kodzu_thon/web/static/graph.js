@@ -1,16 +1,33 @@
 // /graph: zooming and panning of the picture, and a type-to-filter box over the chat list.
 // Both are extras: the page is complete without this script.
-// The CSP forbids inline styles: zooming changes the SVG's viewBox attribute, everything
-// else visual is a class in style.css.
+// Zooming changes the SVG's viewBox attribute and the --unzoom custom property, which
+// style.css uses to keep circles and text the same size on screen: zooming in moves things
+// apart instead of blowing them up. The CSP forbids style attributes in the markup, not
+// style changes made from a script. Everything else visual is a class in style.css.
 (function () {
   "use strict";
-  var MAX_ZOOM = 12;
+  var MAX_ZOOM = 40;
+  var NAMES_IN_VIEW = 40; // people's names show once no more than this many are in view
   var DRAG_THRESHOLD = 4; // px the pointer must travel before a press becomes a drag
 
   function zoomable(svg) {
     var base = svg.viewBox.baseVal;
     var full = { x: base.x, y: base.y, w: base.width, h: base.height };
     var view = { x: full.x, y: full.y, w: full.w, h: full.h };
+    var namesAlways = svg.getAttribute("data-names") === "always";
+    var dots = Array.prototype.map.call(svg.querySelectorAll("a.dot"), function (dot) {
+      return { x: parseFloat(dot.getAttribute("data-x")), y: parseFloat(dot.getAttribute("data-y")) };
+    });
+
+    function showNames() {
+      if (namesAlways) return;
+      var inView = 0;
+      for (var i = 0; i < dots.length && inView <= NAMES_IN_VIEW; i++) {
+        var d = dots[i];
+        if (d.x >= view.x && d.x <= view.x + view.w && d.y >= view.y && d.y <= view.y + view.h) inView++;
+      }
+      svg.classList.toggle("names", inView > 0 && inView <= NAMES_IN_VIEW);
+    }
 
     function apply() {
       // Never further out than the whole picture, and never off its edges.
@@ -19,6 +36,8 @@
       view.x = Math.min(full.x + full.w - view.w, Math.max(full.x, view.x));
       view.y = Math.min(full.y + full.h - view.h, Math.max(full.y, view.y));
       svg.setAttribute("viewBox", [view.x, view.y, view.w, view.h].join(" "));
+      svg.style.setProperty("--unzoom", String(view.w / full.w));
+      showNames();
     }
 
     // Zooms by `factor` (> 1 is closer) keeping the point at (fx, fy) in place, both 0..1
@@ -97,6 +116,7 @@
     });
     svg.insertAdjacentElement("afterend", bar);
     svg.classList.add("zoomable");
+    showNames();
   }
 
   function filterable(list) {

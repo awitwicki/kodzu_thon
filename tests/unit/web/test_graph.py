@@ -1,6 +1,9 @@
+from itertools import pairwise
+
 from kodzu_thon.web.graph import (
     HEIGHT,
     MAX_DOTS,
+    NAMED_DOTS,
     WIDTH,
     chat_options,
     focus,
@@ -112,3 +115,50 @@ def test_focus_min_chats_drops_the_less_connected():
     assert memberships(focus(FOCUS_ROWS, min_chats=3)) == {2: {-1, -2, -3}, 4: {-2, -3, -4}}
     assert focus(FOCUS_ROWS, min_chats=1) == FOCUS_ROWS  # never below two
     assert memberships(focus(FOCUS_ROWS, selected={-2, -3, -4}, min_chats=3)) == {4: {-2, -3, -4}}
+
+
+def test_few_people_are_named_in_a_list_and_many_are_bare_dots():
+    few = shared_members_graph(rows(*[(u, [-1, -2]) for u in range(1, 6)]), CHATS)
+    assert few["named"] and [d["name"] for d in few["dots"]] == ["U1", "U2", "U3", "U4", "U5"]
+    assert len({d["x"] for d in few["dots"]}) == 1  # one column,
+    ys = [d["y"] for d in few["dots"]]
+    assert all(b - a >= 12 for a, b in pairwise(ys))  # rows far enough apart to read
+    many = shared_members_graph(rows(*[(u, [-1, -2]) for u in range(1, NAMED_DOTS + 2)]), CHATS)
+    assert not many["named"] and many["dots"][0]["name"] == "U1"
+    long = shared_members_graph(rows((1, [-1, -2])), CHATS)
+    long_name = shared_members_graph(
+        [dict(r, name="A very long name that will not fit") for r in rows((1, [-1, -2]))], CHATS
+    )
+    assert long["dots"][0]["name"] == "U1" and long_name["dots"][0]["name"].endswith("…")
+    assert long_name["dots"][0]["label"].startswith("A very long name that will not fit:")
+
+
+def test_centre_draws_a_star_and_counts_what_each_chat_shares_with_it():
+    data = rows((1, [-1, -2]), (2, [-1, -2, -3]), (3, [-1, -3, -4]), (4, [-1, -2]))
+    graph = shared_members_graph(data, CHATS, centre=-1)
+    assert graph["centre"] == {"id": -1, "title": "Alpha"}
+    by_id = {c["id"]: c for c in graph["chats"]}
+    assert (by_id[-1]["x"], by_id[-1]["y"]) == (WIDTH / 2, HEIGHT / 2)
+    assert {cid: c["shared"] for cid, c in by_id.items()} == {-1: 4, -2: 3, -3: 2, -4: 1}
+    assert by_id[-2]["hint"] == "Beta: 3 members shared with Alpha"
+    assert by_id[-1]["hint"] == "Alpha: 4 members also in other chats"
+    assert len({(c["x"], c["y"]) for c in graph["chats"]}) == 4
+    for chat in graph["chats"]:
+        assert 0 < chat["x"] < WIDTH and 0 < chat["y"] < HEIGHT
+    assert graph == shared_members_graph(data, CHATS, centre=-1)
+
+
+def test_star_with_many_chats_stays_on_the_canvas_without_overlaps():
+    chats = {-i: f"C{i}" for i in range(1, 90)}
+    data = rows(*[(u, [-1, -(u + 1)]) for u in range(1, 89)])
+    graph = shared_members_graph(data, chats, centre=-1)
+    assert len(graph["chats"]) == 89
+    assert len({(c["x"], c["y"]) for c in graph["chats"]}) == 89
+    for chat in graph["chats"]:
+        assert 0 < chat["x"] < WIDTH and 0 < chat["y"] < HEIGHT
+
+
+def test_unknown_centre_falls_back_to_the_usual_layout():
+    data = rows((1, [-1, -2]), (2, [-1, -2]))
+    assert shared_members_graph(data, CHATS, centre=-99) == shared_members_graph(data, CHATS)
+    assert shared_members_graph(data, CHATS)["centre"] is None

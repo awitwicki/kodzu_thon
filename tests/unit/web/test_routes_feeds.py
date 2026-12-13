@@ -388,9 +388,15 @@ async def test_graph_page(authed_client, client, fake_repo):
     body = r.text
     assert '<a href="/graph">Graph</a>' in body
     assert "2 people wrote in two or more of 2 chats" in body  # Ann and Bob; no bot, no self
-    assert '<a class="chat" href="/chats/-100">' in body and '<a class="chat" href="/chats/-200">' in body
-    assert '<a href="/users/8"><circle class="person"' in body
+    # A chat's circle focuses the graph on it; the chat itself is linked from the tables.
+    assert '<a class="chat" href="/graph?chat=-100"' in body and '<a class="chat" href="/graph?chat=-200"' in body
+    assert 'href="/chats/-100"><' not in body
+    assert '<a class="dot" href="/users/8" transform="translate(' in body
     assert "<title>Bob &lt;i&gt;: Grp, Other</title>" in body
+    # Two people: few enough to name each of them right on the picture.
+    assert '<svg data-zoom class="names" data-names="always"' in body
+    assert '<text class="name" x="7" y="4">Bob &lt;i&gt;</text>' in body
+    assert 'vector-effect="non-scaling-stroke"' in body and '<g class="unzoom">' in body
     assert 'href="/users/9"' not in body and 'href="/users/10"' not in body
     assert '<td><a href="/chats/-200">Other</a></td><td><a href="/chats/-100">Grp</a></td><td><a href="/graph?chat=-200&amp;chat=-100#people" title="Show only these two chats and who they share">2</a></td>' in body
 
@@ -432,19 +438,30 @@ async def test_graph_focus_on_chosen_chats(authed_client, fake_repo):
     assert '<details class="graph-focus" open>' in body and "2 of 3 chats chosen" in body
     assert '<input type="checkbox" name="chat" value="-300" checked>' in body
     assert '<input type="checkbox" name="chat" value="-100">' in body  # still offered
-    assert '<a class="chat" href="/chats/-100">' not in body
+    assert '<a class="chat" href="/graph?chat=-100"' not in body
+    assert '<a class="chat" href="/graph?chat=-200"' in body
+    assert 'Open chat: <a href="/chats/-200">Other</a>, <a href="/chats/-300">Third</a>' in body
     assert 'href="/users/7"' not in body and '<a href="/graph">Show everything</a>' in body
 
 
-async def test_graph_one_chat_alone_and_with_neighbours(authed_client, fake_repo):
+async def test_graph_one_chat_is_a_star_with_its_members_other_chats(authed_client, fake_repo):
     seed_graph(fake_repo)
     body = (await authed_client.get("/graph?chat=-300")).text
-    assert "Nobody matches this choice." in body and "choose a second one" in body
-    assert "<svg" not in body and 'name="chat" value="-300" checked' in body
-    body = (await authed_client.get("/graph?chat=-300&near=1")).text
-    assert "2 people wrote in two or more of 3 chats" in body  # Bob and Cy, and where else they are
-    assert '<a class="chat" href="/chats/-100">' in body and 'href="/users/7"' not in body
-    assert 'name="near" value="1" checked' in body
+    # Bob and Cy wrote in Third; Bob also in Grp, both in Other.
+    assert "2 people from Third also wrote in 2 other chats" in body
+    assert 'name="chat" value="-300" checked' in body and 'href="/users/7"' not in body
+    assert 'Open chat: <a href="/chats/-300">Third</a>' in body
+    assert '<a class="chat centre" href="/graph?chat=-300" transform="translate(500.0 340.0)">' in body
+    assert "<title>Other: 2 members shared with Third. Click to focus on it.</title>" in body
+    assert "<title>Grp: 1 members shared with Third. Click to focus on it.</title>" in body
+    assert "<title>Third: 2 members also in other chats. Click to focus on it.</title>" in body
+    # Ticking the box changes nothing for one chat: it is implied.
+    assert "2 people from Third also wrote in 2 other chats" in (
+        await authed_client.get("/graph?chat=-300&near=1")
+    ).text
+    # A chat nobody shares: nothing to draw.
+    body = (await authed_client.get("/graph?chat=-999")).text
+    assert "Nobody matches this choice." in body and "<svg" not in body
 
 
 async def test_graph_min_chats_and_hidden_people(authed_client, fake_repo):

@@ -161,8 +161,19 @@ th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line
 .people td:nth-child(2), .people th:nth-child(2) { text-align: right; font-variant-numeric: tabular-nums; }
 .graph .link { stroke: var(--accent); stroke-opacity: .22; stroke-linecap: round; }
 .graph .cluster:hover .link { stroke-opacity: .7; }
+/* Zooming moves things apart without enlarging them: graph.js sets --unzoom to 1/zoom on the
+   svg, and every node (placed by its parent's translate) shrinks back by that much. */
+.graph .unzoom { transform: scale(var(--unzoom, 1)); }
 .graph .person { fill: var(--warn); stroke: var(--card); stroke-width: 1; }
 .graph a:hover .person, .graph a:focus .person { fill: #fff; }
+/* Names show when few people are in view: always on a small graph (server), else once
+   zoomed in far enough (graph.js). */
+.graph .name { display: none; fill: var(--warn); font-size: 12px;
+               paint-order: stroke; stroke: var(--card); stroke-width: 4px; }
+.graph svg.names .name, .graph a:hover .name, .graph a:focus .name { display: inline; }
+.graph a:hover .name, .graph a:focus .name { fill: #fff; }
+.graph .chat.centre circle { stroke-width: 4; }
+.graph-open { margin: 12px 0 0; }
 .graph .chat circle { fill: var(--accent-bg); stroke: var(--accent); stroke-width: 2; }
 .graph .chat text { fill: var(--ink); font-size: 13px; text-anchor: middle;
                     paint-order: stroke; stroke: var(--card); stroke-width: 4px; }
