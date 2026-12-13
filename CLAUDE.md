@@ -135,6 +135,11 @@ Design spec: `docs/superpowers/specs/2026-09-13-message-archive-design.md`.
   "member" is a user with at least one recorded message in the chat — there are no member
   lists in the archive. The layout is computed server-side and is deterministic; bots and the
   account owner are excluded in `repository.SHARED_MEMBERS`, and so are private chats.
+  That query is too slow for a page request on the production archive (it timed out), so
+  it never runs in one: `web/members_cache.py: SharedMembersCache` runs it in a background
+  task without the statement timeout, keeps the rows in memory, and refreshes them when
+  older than 6 hours. The lifespan warms it up; until the first result the page says the
+  graph is being computed.
 - `/storage` purges stored media and hands the disk space back (`web/routes/storage.py`,
   `web/maintenance.py`, `templates/storage.html`). The purge removes blobs older than N hours
   (default 24) that no kept message points at; by default media of messages deleted in

@@ -16,6 +16,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from kodzu_thon.db import SCHEMA_VERSION
 from kodzu_thon.web.config import WebSettings
 from kodzu_thon.web.maintenance import Maintenance, nightly_purge_loop
+from kodzu_thon.web.members_cache import SharedMembersCache
 from kodzu_thon.web.render import STATIC_DIR, build_env, render
 from kodzu_thon.web.repository import Repository
 from kodzu_thon.web.routes import ROUTERS
@@ -90,6 +91,7 @@ async def lifespan(app: FastAPI):
         app.state.repo = Repository(pool)
     try:
         await wait_for_schema(app.state.repo)
+        app.state.shared_members.refresh(app.state.repo)  # so /graph is ready when opened
         if settings.auto_purge_at is not None:
             nightly = asyncio.create_task(
                 nightly_purge_loop(
@@ -106,6 +108,7 @@ async def lifespan(app: FastAPI):
             nightly.cancel()
             await asyncio.gather(nightly, return_exceptions=True)
         await app.state.maintenance.stop()
+        await app.state.shared_members.stop()
         if owns_repo and app.state.repo is not None:
             await app.state.repo.close()
             app.state.repo = None
@@ -118,6 +121,7 @@ def create_app(settings: WebSettings, repo=None) -> FastAPI:
     app.state.jinja = build_env(settings.timezone)
     app.state.last_sweep = None
     app.state.maintenance = Maintenance()
+    app.state.shared_members = SharedMembersCache()
     app.add_middleware(SecurityHeadersMiddleware, hsts=settings.cookie_secure)
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
     for router in ROUTERS:

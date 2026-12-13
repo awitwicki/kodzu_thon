@@ -519,8 +519,12 @@ class Repository:
 
     async def shared_members(self) -> list[dict]:
         """One {user_id, chat_id, first_name, last_name, username} per chat a person wrote
-        in, for people (not bots, not the account owner) seen in two or more chats."""
-        return await self._fetch(SHARED_MEMBERS)
+        in, for people (not bots, not the account owner) seen in two or more chats.
+        Runs without the statement timeout: it is slow on a large archive, so only the
+        background SharedMembersCache calls it, never a page request directly."""
+        async with self._pool.acquire() as conn, conn.transaction():
+            await conn.execute("SET LOCAL statement_timeout = 0")
+            return [dict(r) for r in await conn.fetch(SHARED_MEMBERS)]
 
     async def user_name_history(self, user_id: int) -> list[dict]:
         return await self._fetch(USER_NAME_HISTORY, user_id)

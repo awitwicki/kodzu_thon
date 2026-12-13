@@ -10,9 +10,18 @@ from kodzu_thon.web.textfmt import display_name
 
 router = APIRouter()
 
+# How long a request waits for the first computation before showing "being computed".
+FIRST_LOAD_WAIT = 3.0
+
 
 @router.get("/graph")
 async def chats_graph(request: Request, session: SessionDep, repo: RepoDep):
+    cache = request.app.state.shared_members
+    members = await cache.get(repo, wait=FIRST_LOAD_WAIT)
+    if members is None:
+        return render(
+            request, "graph.html", session=session, graph=None, error=cache.error, as_of=None
+        )
     chats = {c["id"]: c["title"] for c in await repo.list_chats()}
     rows = [
         {
@@ -22,7 +31,14 @@ async def chats_graph(request: Request, session: SessionDep, repo: RepoDep):
                 r["first_name"], r["last_name"], r["username"], fallback=f"user {r['user_id']}"
             ),
         }
-        for r in await repo.shared_members()
+        for r in members
         if r["chat_id"] in chats
     ]
-    return render(request, "graph.html", session=session, graph=shared_members_graph(rows, chats))
+    return render(
+        request,
+        "graph.html",
+        session=session,
+        graph=shared_members_graph(rows, chats),
+        error=None,
+        as_of=cache.loaded_at,
+    )

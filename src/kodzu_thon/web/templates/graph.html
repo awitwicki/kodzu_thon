@@ -2,10 +2,13 @@
 {% block title %}Chats and shared members - kodzuthon{% endblock %}
 {% block content %}
 <h1>Chats and shared members</h1>
-{% if not graph.chats %}
+{% if graph is none %}
+{% if error %}<p class="note">The graph could not be computed: {{ error }}. Reload the page to try again.</p>
+{% else %}<p class="muted">The graph is being computed in the background; on a large archive that takes a few minutes. Reload the page to see it.</p>{% endif %}
+{% elif not graph.chats %}
 <p class="muted">Nobody has written in more than one recorded chat yet.</p>
 {% else %}
-<p class="muted">{{ graph.people | num }} people wrote in two or more of {{ graph.chats | length }} chats. Each dot is a person, sitting between the chats they share; a chat's number is how many of its members are also elsewhere. Bots and your own account are left out. Hover for names, click a dot or a chat to open it.{% if graph.people_drawn < graph.people %} Showing the {{ graph.people_drawn }} most connected people as dots; the lines and the table count everyone.{% endif %}</p>
+<p class="muted">{{ graph.people | num }} people wrote in two or more of {{ graph.chats | length }} chats. Each dot is a person, sitting between the chats they share; a chat's number is how many of its members are also elsewhere. Bots and your own account are left out. Hover for names, click a dot or a chat to open it. Computed {{ as_of | localtime }}, refreshed every few hours.{% if graph.people_drawn < graph.people %} Showing the {{ graph.people_drawn }} most connected people as dots; the lines and the table count everyone.{% endif %}</p>
 <div class="graph">
   <svg viewBox="0 0 {{ graph.width }} {{ graph.height }}" role="img" aria-label="Graph of {{ graph.chats | length }} chats linked by {{ graph.people }} shared members">
     {% for c in graph.clusters %}
