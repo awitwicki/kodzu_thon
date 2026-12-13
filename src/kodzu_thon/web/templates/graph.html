@@ -5,21 +5,47 @@
 {% if graph is none %}
 {% if error %}<p class="note">The graph could not be computed: {{ error }}. Reload the page to try again.</p>
 {% else %}<p class="muted">The graph is being computed in the background; on a large archive that takes a few minutes. Reload the page to see it.</p>{% endif %}
-{% elif not graph.chats %}
+{% elif not options %}
 <p class="muted">Nobody has written in more than one recorded chat yet.</p>
 {% else %}
-<p class="muted">{{ graph.people | num }} people wrote in two or more of {{ graph.chats | length }} chats. Each dot is a person, sitting between the chats they share; a chat's number is how many of its members are also elsewhere. Bots and your own account are left out. Hover for names, click a dot or a chat to open it. Computed {{ as_of | localtime }}, refreshed every few hours.{% if graph.people_drawn < graph.people %} Showing the {{ graph.people_drawn }} most connected people as dots; the lines and the table count everyone.{% endif %}</p>
+<p class="muted">{{ graph.people | num }} people wrote in two or more of {{ graph.chats | length }} chats. Each dot is a person, sitting between the chats they share; a chat's number is how many of its members are also elsewhere. Bots and your own account are left out. Hover for names, click a dot or a chat to open it. Computed {{ as_of | localtime }}, refreshed every few hours.{% if not nodots and graph.people_drawn < graph.people %} Showing the {{ graph.people_drawn }} most connected people as dots; the lines and the tables count everyone.{% endif %}</p>
+{# static/graph.js adds zooming to the picture and a type-to-filter box to the chat list;
+   without it the page works the same, just without those two. #}
+<details class="graph-focus"{% if focused or nodots %} open{% endif %}>
+  <summary>Focus{% if selected %}: {{ selected | length }} of {{ options | length }} chats chosen{% endif %}</summary>
+  <form method="get" action="/graph">
+    <div class="graph-chats" data-filter-list>
+      {% for o in options %}
+      <label><input type="checkbox" name="chat" value="{{ o.id }}"{% if o.id in selected %} checked{% endif %}> {{ o.title }} <span class="muted">{{ o.shared | num }}</span></label>
+      {% endfor %}
+    </div>
+    <div class="graph-options">
+      <label><input type="checkbox" name="near" value="1"{% if near %} checked{% endif %}> also show the other chats of their members</label>
+      <label>In at least <input type="number" name="min" min="2" max="50" value="{{ min_chats }}"> of the shown chats</label>
+      <label><input type="checkbox" name="nodots" value="1"{% if nodots %} checked{% endif %}> hide people</label>
+      <button type="submit">Show</button>
+      {% if focused or nodots %}<a href="/graph">Show everything</a>{% endif %}
+    </div>
+    <p class="muted">No chat ticked means all of them.</p>
+  </form>
+</details>
+<script nonce="{{ csp_nonce() }}" src="/static/graph.js" defer></script>
+{% if not graph.chats %}
+<p class="note">Nobody matches this choice.{% if selected | length == 1 and not near %} One chat alone shares nobody: choose a second one, or tick "also show the other chats of their members".{% endif %}</p>
+{% else %}
 <div class="graph">
-  <svg viewBox="0 0 {{ graph.width }} {{ graph.height }}" role="img" aria-label="Graph of {{ graph.chats | length }} chats linked by {{ graph.people }} shared members">
+  <svg data-zoom viewBox="0 0 {{ graph.width }} {{ graph.height }}" role="img" aria-label="Graph of {{ graph.chats | length }} chats linked by {{ graph.people }} shared members">
     {% for c in graph.clusters %}
     <g class="cluster">
       <title>{{ c.label }}</title>
       {% for l in c.lines %}<line class="link" x1="{{ l.x1 }}" y1="{{ l.y1 }}" x2="{{ l.x2 }}" y2="{{ l.y2 }}" stroke-width="{{ c.width }}"/>{% endfor %}
     </g>
     {% endfor %}
+    {% if not nodots %}
     {% for d in graph.dots %}
     <a href="/users/{{ d.user_id }}"><circle class="person" cx="{{ d.x }}" cy="{{ d.y }}" r="3.2"><title>{{ d.label }}</title></circle></a>
     {% endfor %}
+    {% endif %}
     {% for c in graph.chats %}
     <a class="chat" href="/chats/{{ c.id }}">
       <title>{{ c.title }}: {{ c.shared }} members also in other chats</title>
@@ -34,9 +60,18 @@
 <table class="pairs">
   <tr><th>Chat</th><th>Chat</th><th>Shared members</th></tr>
   {% for p in graph.pairs[:50] %}
-  <tr><td><a href="/chats/{{ p.a }}">{{ p.a_title }}</a></td><td><a href="/chats/{{ p.b }}">{{ p.b_title }}</a></td><td>{{ p.shared | num }}</td></tr>
+  <tr><td><a href="/chats/{{ p.a }}">{{ p.a_title }}</a></td><td><a href="/chats/{{ p.b }}">{{ p.b_title }}</a></td><td><a href="/graph?chat={{ p.a }}&amp;chat={{ p.b }}#people" title="Show only these two chats and who they share">{{ p.shared | num }}</a></td></tr>
   {% endfor %}
 </table>
 {% if graph.pairs | length > 50 %}<p class="muted">Top 50 of {{ graph.pairs | length }} pairs.</p>{% endif %}
+<h2 id="people">People</h2>
+<table class="people">
+  <tr><th>Person</th><th>Chats</th><th>Wrote in</th></tr>
+  {% for m in graph.members[:people_limit] %}
+  <tr><td><a href="/users/{{ m.user_id }}">{{ m.name }}</a></td><td>{{ m.chats | length }}</td><td>{% for c in m.chats %}<a href="/chats/{{ c.id }}">{{ c.title }}</a>{% if not loop.last %}, {% endif %}{% endfor %}</td></tr>
+  {% endfor %}
+</table>
+{% if graph.members | length > people_limit %}<p class="muted">First {{ people_limit | num }} of {{ graph.members | length | num }} people, most connected first. Choose chats under Focus to narrow the list.</p>{% endif %}
+{% endif %}
 {% endif %}
 {% endblock %}

@@ -106,7 +106,7 @@ Design spec: `docs/superpowers/specs/2026-09-13-message-archive-design.md`.
   (cookie, CSRF, `require_authed` dependency, security headers) implement the OWASP controls
   from the design spec §6. Every route except `/login`, `/login/totp`, `/healthz` and `/static`
   requires an authed session.
-- Templates are Jinja2 with autoescape. The only JavaScript is `static/chat-picker.js`, which
+- Templates are Jinja2 with autoescape. The only JavaScript is `static/graph.js` (see `/graph`) and `static/chat-picker.js`, which
   turns the filter form's chat `<select data-picker>` into a type-to-filter list (the plain
   select works without it; `routes/common.py: chat_options` sorts it by title). The CSP is
   `script-src 'none'` unless a template calls `csp_nonce()` for its `<script nonce>` tag
@@ -140,6 +140,13 @@ Design spec: `docs/superpowers/specs/2026-09-13-message-archive-design.md`.
   task without the statement timeout, keeps the rows in memory, and refreshes them when
   older than 6 hours. The lifespan warms it up; until the first result the page says the
   graph is being computed.
+  The page narrows the cached rows per request (`graph.focus`, no SQL): `chat=` (repeated)
+  shows only those chats, `near=1` adds the other chats of their members, `min=N` keeps
+  people in at least N shown chats, `nodots=1` drops the dots. `graph.chat_options` feeds
+  the chooser from the unfocused rows. Under the picture a People table names everyone
+  (first `routes/graph.py: PEOPLE_LIMIT` rows). `static/graph.js` (nonce, like the chat
+  picker) zooms and pans by rewriting the SVG `viewBox` and adds a filter box over the chat
+  list; the page works without it.
 - `/storage` purges stored media and hands the disk space back (`web/routes/storage.py`,
   `web/maintenance.py`, `templates/storage.html`). The purge removes blobs older than N hours
   (default 24) that no kept message points at; by default media of messages deleted in

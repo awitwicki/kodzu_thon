@@ -392,7 +392,71 @@ async def test_graph_page(authed_client, client, fake_repo):
     assert '<a href="/users/8"><circle class="person"' in body
     assert "<title>Bob &lt;i&gt;: Grp, Other</title>" in body
     assert 'href="/users/9"' not in body and 'href="/users/10"' not in body
-    assert '<td><a href="/chats/-200">Other</a></td><td><a href="/chats/-100">Grp</a></td><td>2</td>' in body
+    assert '<td><a href="/chats/-200">Other</a></td><td><a href="/chats/-100">Grp</a></td><td><a href="/graph?chat=-200&amp;chat=-100#people" title="Show only these two chats and who they share">2</a></td>' in body
+
+
+def seed_graph(fake_repo):
+    """Ann (7) and Bob (8) share Grp and Other; Bob and Cy (11) share Other and Third."""
+    seed(fake_repo)
+    fake_repo.add_chat(id=-300, title="Third", type="group")
+    fake_repo.add_user(id=8, first_name="Bob", last_name=None, username=None)
+    fake_repo.add_user(id=11, first_name="Cy", last_name=None, username=None)
+    for i, (user, chat) in enumerate(
+        [(7, -100), (7, -200), (8, -100), (8, -200), (8, -300), (11, -200), (11, -300)], start=500
+    ):
+        fake_repo.add_message(chat_id=chat, id=i, sender_user_id=user, text="x")
+
+
+async def test_graph_lists_people_and_offers_every_chat(authed_client, fake_repo):
+    seed_graph(fake_repo)
+    r = await authed_client.get("/graph")
+    body = r.text
+    assert "3 people wrote in two or more of 3 chats" in body
+    for chat_id in (-100, -200, -300):
+        assert f'<input type="checkbox" name="chat" value="{chat_id}">' in body
+    assert '<details class="graph-focus">' in body and "Show everything" not in body
+    people = body[body.index('<h2 id="people">') :]
+    assert people.index('href="/users/8"') < people.index('href="/users/7"')  # Bob: 3 chats
+    assert '<td><a href="/users/11">Cy</a></td><td>2</td>' in people
+    assert '<a href="/chats/-200">Other</a>, <a href="/chats/-300">Third</a>' in people
+    assert '<a href="/graph?chat=-200&amp;chat=-100#people"' in body
+    nonce = re.search(r'<script nonce="([^"]+)" src="/static/graph.js" defer>', body)
+    assert nonce and f"script-src 'nonce-{nonce[1]}';" in r.headers["content-security-policy"]
+    assert "<svg data-zoom " in body
+
+
+async def test_graph_focus_on_chosen_chats(authed_client, fake_repo):
+    seed_graph(fake_repo)
+    body = (await authed_client.get("/graph?chat=-200&chat=-300")).text
+    assert "2 people wrote in two or more of 2 chats" in body  # Bob and Cy
+    assert '<details class="graph-focus" open>' in body and "2 of 3 chats chosen" in body
+    assert '<input type="checkbox" name="chat" value="-300" checked>' in body
+    assert '<input type="checkbox" name="chat" value="-100">' in body  # still offered
+    assert '<a class="chat" href="/chats/-100">' not in body
+    assert 'href="/users/7"' not in body and '<a href="/graph">Show everything</a>' in body
+
+
+async def test_graph_one_chat_alone_and_with_neighbours(authed_client, fake_repo):
+    seed_graph(fake_repo)
+    body = (await authed_client.get("/graph?chat=-300")).text
+    assert "Nobody matches this choice." in body and "choose a second one" in body
+    assert "<svg" not in body and 'name="chat" value="-300" checked' in body
+    body = (await authed_client.get("/graph?chat=-300&near=1")).text
+    assert "2 people wrote in two or more of 3 chats" in body  # Bob and Cy, and where else they are
+    assert '<a class="chat" href="/chats/-100">' in body and 'href="/users/7"' not in body
+    assert 'name="near" value="1" checked' in body
+
+
+async def test_graph_min_chats_and_hidden_people(authed_client, fake_repo):
+    seed_graph(fake_repo)
+    body = (await authed_client.get("/graph?min=3")).text
+    assert "1 people wrote" in body and 'href="/users/8"' in body and 'href="/users/7"' not in body
+    body = (await authed_client.get("/graph?nodots=1")).text
+    assert 'class="person"' not in body and 'class="link"' in body
+    assert '<td><a href="/users/8">Bob</a></td>' in body  # the table still names them
+    assert 'name="nodots" value="1" checked' in body
+    assert (await authed_client.get("/graph?min=1")).status_code == 422
+    assert (await authed_client.get("/graph?chat=abc")).status_code == 422
 
 
 async def test_graph_page_empty_and_requires_login(authed_client, fake_repo):

@@ -60,6 +60,48 @@ def _layout_chats(chat_ids: list[int], weights: dict[tuple[int, int], int]) -> d
     }
 
 
+def _user_chats(rows: list[dict]) -> dict[int, set[int]]:
+    result: dict[int, set[int]] = defaultdict(set)
+    for row in rows:
+        result[row["user_id"]].add(row["chat_id"])
+    return result
+
+
+def chat_options(rows: list[dict], chats: dict[int, str]) -> list[dict]:
+    """Every chat that shares somebody with another one, by title: the page's chat chooser.
+    Built from the unfocused rows, so a chat stays choosable while it is not shown."""
+    shared: dict[int, int] = defaultdict(int)
+    for members_chats in _user_chats(rows).values():
+        if len(members_chats) >= 2:
+            for cid in members_chats:
+                shared[cid] += 1
+    options = [{"id": cid, "title": chats.get(cid) or str(cid), "shared": n} for cid, n in shared.items()]
+    return sorted(options, key=lambda o: (o["title"].casefold(), o["id"]))
+
+
+def focus(
+    rows: list[dict], *, selected: set[int] | None = None, neighbours: bool = False, min_chats: int = 2
+) -> list[dict]:
+    """Narrows the memberships to what the viewer wants to look at.
+
+    `selected`: only these chats are shown; with `neighbours` their members bring along every
+    other chat they wrote in, so one chosen chat shows where its people also are. `min_chats`:
+    a person stays only if at least that many of the shown chats are theirs."""
+    user_chats = _user_chats(rows)
+    if selected:
+        if neighbours:
+            user_chats = {u: c for u, c in user_chats.items() if c & selected}
+        else:
+            user_chats = {u: c & selected for u, c in user_chats.items()}
+    need = max(2, min_chats)
+    return [
+        row
+        for row in rows
+        if row["chat_id"] in user_chats.get(row["user_id"], ())
+        and len(user_chats[row["user_id"]]) >= need
+    ]
+
+
 def shared_members_graph(rows: list[dict], chats: dict[int, str]) -> dict:
     """`rows`: one {user_id, chat_id, name} per (person, chat they wrote in), only for people
     seen in two or more chats (Repository.shared_members). `chats`: id -> title."""
@@ -134,6 +176,19 @@ def shared_members_graph(rows: list[dict], chats: dict[int, str]) -> dict:
         "dots": dots,
         "people": len(user_chats),
         "people_drawn": len(dots),
+        "members": [
+            {
+                "user_id": user_id,
+                "name": names[user_id],
+                "chats": sorted(
+                    ({"id": c, "title": title[c]} for c in user_chats[user_id]),
+                    key=lambda c: (c["title"].casefold(), c["id"]),
+                ),
+            }
+            for user_id in sorted(
+                user_chats, key=lambda u: (-len(user_chats[u]), names[u].casefold(), u)
+            )
+        ],
         "pairs": [
             {"a": a, "a_title": title[a], "b": b, "b_title": title[b], "shared": n}
             for (a, b), n in sorted(weights.items(), key=lambda item: (-item[1], item[0]))

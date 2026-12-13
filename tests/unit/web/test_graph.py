@@ -1,4 +1,11 @@
-from kodzu_thon.web.graph import HEIGHT, MAX_DOTS, WIDTH, shared_members_graph
+from kodzu_thon.web.graph import (
+    HEIGHT,
+    MAX_DOTS,
+    WIDTH,
+    chat_options,
+    focus,
+    shared_members_graph,
+)
 
 
 def rows(*memberships):
@@ -53,3 +60,55 @@ def test_empty_and_single_pair():
     assert empty["chats"] == [] and empty["dots"] == [] and empty["pairs"] == []
     one = shared_members_graph(rows((1, [-1, -2])), CHATS)
     assert len(one["chats"]) == 2 and one["chats"][0]["x"] != one["chats"][1]["x"]
+
+
+def memberships(data):
+    result = {}
+    for row in data:
+        result.setdefault(row["user_id"], set()).add(row["chat_id"])
+    return result
+
+
+FOCUS_ROWS = rows((1, [-1, -2]), (2, [-1, -2, -3]), (3, [-3, -4]), (4, [-2, -3, -4]))
+
+
+def test_members_list_names_everyone_most_connected_first():
+    graph = shared_members_graph(rows((1, [-1, -2]), (2, [-1, -2]), (3, [-2, -1, -3])), CHATS)
+    assert [m["user_id"] for m in graph["members"]] == [3, 1, 2]
+    assert graph["members"][0]["name"] == "U3"
+    assert graph["members"][0]["chats"] == [
+        {"id": -3, "title": "-3"},
+        {"id": -1, "title": "Alpha"},
+        {"id": -2, "title": "Beta"},
+    ]
+
+
+def test_chat_options_cover_every_shared_chat_by_title():
+    options = chat_options(rows((1, [-1, -2]), (2, [-2, -3]), (3, [-4])), CHATS)
+    assert options == [
+        {"id": -3, "title": "-3", "shared": 1},
+        {"id": -1, "title": "Alpha", "shared": 1},
+        {"id": -2, "title": "Beta", "shared": 2},
+    ]
+
+
+def test_focus_without_a_choice_keeps_everything():
+    assert focus(FOCUS_ROWS) == FOCUS_ROWS
+    assert focus(FOCUS_ROWS, selected=set()) == FOCUS_ROWS
+
+
+def test_focus_on_chosen_chats_keeps_only_people_shared_between_them():
+    kept = memberships(focus(FOCUS_ROWS, selected={-1, -2}))
+    assert kept == {1: {-1, -2}, 2: {-1, -2}}  # user 4 is in only one of the two
+    assert focus(FOCUS_ROWS, selected={-1}) == []  # one chat alone shares nobody
+
+
+def test_focus_with_neighbours_brings_the_members_other_chats():
+    kept = memberships(focus(FOCUS_ROWS, selected={-1}, neighbours=True))
+    assert kept == {1: {-1, -2}, 2: {-1, -2, -3}}  # users 3 and 4 never wrote in -1
+
+
+def test_focus_min_chats_drops_the_less_connected():
+    assert memberships(focus(FOCUS_ROWS, min_chats=3)) == {2: {-1, -2, -3}, 4: {-2, -3, -4}}
+    assert focus(FOCUS_ROWS, min_chats=1) == FOCUS_ROWS  # never below two
+    assert memberships(focus(FOCUS_ROWS, selected={-2, -3, -4}, min_chats=3)) == {4: {-2, -3, -4}}

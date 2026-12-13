@@ -138,8 +138,27 @@ th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line
 .error h1 { font-size: 48px; margin: 0; }
 
 .graph { background: var(--card); border: 1px solid var(--line); border-radius: 8px;
-         padding: 8px; margin: 12px 0; }
+         padding: 8px; margin: 12px 0; position: relative; overflow: hidden; }
 .graph svg { display: block; width: 100%; height: auto; }
+/* static/graph.js: wheel and drag move the viewBox; the buttons exist only with the script. */
+.graph svg.zoomable { cursor: grab; }
+.graph svg.dragging { cursor: grabbing; user-select: none; }
+.graph-zoom { position: absolute; top: 12px; right: 12px; display: flex; gap: 4px; }
+.graph-zoom button { min-width: 32px; }
+.graph-focus { background: var(--card); border: 1px solid var(--line); border-radius: 8px;
+               padding: 8px 12px; margin: 12px 0; }
+.graph-focus summary { cursor: pointer; font-weight: 600; }
+.graph-focus form { margin: 8px 0 0; }
+.graph-focus p { margin: 6px 0 0; }
+.graph-filter { width: 100%; max-width: 320px; margin-bottom: 6px; }
+.graph-chats { columns: 260px; max-height: 240px; overflow-y: auto; border: 1px solid var(--line);
+               border-radius: 6px; padding: 6px 8px; }
+.graph-chats label { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+                     break-inside: avoid; }
+.graph-chats label[hidden] { display: none; }
+.graph-options { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; margin-top: 8px; }
+.graph-options input[type=number] { width: 64px; }
+.people td:nth-child(2), .people th:nth-child(2) { text-align: right; font-variant-numeric: tabular-nums; }
 .graph .link { stroke: var(--accent); stroke-opacity: .22; stroke-linecap: round; }
 .graph .cluster:hover .link { stroke-opacity: .7; }
 .graph .person { fill: var(--warn); stroke: var(--card); stroke-width: 1; }
