@@ -1,10 +1,16 @@
 {% extends "layout.html" %}
+{% from "avatar.html" import avatar %}
 {% block title %}{{ chat.title or chat.id }} - kodzuthon{% endblock %}
 {% block content %}
 <div class="split">
   <section class="feed">
-    <h1>{{ chat.title or chat.id }} <span class="badge">{{ chat.type }}</span></h1>
-    <p class="muted">{% if chat.username %}@{{ chat.username }} - {% endif %}id {{ chat.id }}</p>
+    <div class="profile">
+      {{ avatar(chat.photo_blob_id, "large") }}
+      <div>
+        <h1>{{ chat.title or chat.id }} <span class="badge">{{ chat.type }}</span></h1>
+        <p class="muted">{% if chat.username %}@{{ chat.username }} - {% endif %}id {{ chat.id }}</p>
+      </div>
+    </div>
     {% if cleared is not none %}<p class="note">History cleared: {{ cleared | num }} messages removed from the archive.</p>{% endif %}
     {% if chat.is_forum %}
     <nav class="topics">

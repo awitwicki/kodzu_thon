@@ -1,9 +1,10 @@
 {% extends "layout.html" %}
+{% from "avatar.html" import avatar %}
 {% block title %}{{ display_name(user.first_name, user.last_name, user.username) }} - kodzuthon{% endblock %}
 {% block content %}
 <section class="card">
-  <div class="msg">
-    <img class="avatar" alt="" src="{% if user.photo_blob_id %}/media/{{ user.photo_blob_id }}{% else %}/static/avatar.svg{% endif %}">
+  <div class="profile">
+    {{ avatar(user.photo_blob_id, "large") }}
     <div>
       <h1>{{ display_name(user.first_name, user.last_name, user.username) }}
         {% if user.is_bot %}<span class="badge">bot</span>{% endif %}

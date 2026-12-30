@@ -1,0 +1,10 @@
+{# A profile photo that opens at full size on click, like message photos do; the placeholder is
+   not a link and is never large. `size` is an extra class: "small" beside messages, "large" on profile/chat pages. #}
+{% macro avatar(blob_id, size="") -%}
+{% set cls = "avatar " ~ size if size else "avatar" -%}
+{% if blob_id -%}
+<a class="avatar-link" href="/media/{{ blob_id }}" title="Open photo"><img class="{{ cls }}" alt="Profile photo" src="/media/{{ blob_id }}"></a>
+{%- else -%}
+<img class="avatar{% if size == "small" %} small{% endif %}" alt="" src="/static/avatar.svg">
+{%- endif %}
+{%- endmacro %}

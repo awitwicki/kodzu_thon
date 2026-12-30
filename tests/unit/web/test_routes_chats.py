@@ -128,8 +128,25 @@ async def test_timeline_media_rendering(authed_client, fake_repo):
     assert "video: too_large (8.6 MB)" in body
     assert "photo: not downloaded (112.3 KB)" in body
     # photo renders two links (anchor + img), video/voice/document one each = 5,
-    # plus every message shows sender 7's avatar (blob 43) = 7 more
-    assert body.count("/media/") == 12
+    # plus every message links sender 7's avatar (blob 43) = 14 more, and the chat's own photo = 2
+    assert body.count("/media/") == 21
+
+
+async def test_avatars_open_full_size(authed_client, fake_repo):
+    seed(fake_repo)
+    fake_repo.add_message(chat_id=-100, id=1, text="hi")
+    listing = (await authed_client.get("/")).text
+    assert 'href="/media/42"' in listing
+    assert listing.count('class="avatar-link"') == 1  # chats without a photo are not links
+    assert listing.count('src="/static/avatar.svg"') == 2
+    chat = (await authed_client.get("/chats/-100")).text
+    assert 'href="/media/42"' in chat and 'class="avatar large"' in chat
+    assert 'href="/media/43"' in chat and 'class="avatar small"' in chat
+    no_photo = (await authed_client.get("/chats/-200")).text
+    assert 'class="avatar" alt="" src="/static/avatar.svg"' in no_photo
+    assert "avatar large" not in no_photo
+    user = (await authed_client.get("/users/7")).text
+    assert 'href="/media/43"' in user and 'class="avatar large"' in user
 
 
 async def test_albums_are_grouped(authed_client, fake_repo):

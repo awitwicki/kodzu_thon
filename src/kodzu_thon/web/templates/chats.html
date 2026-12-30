@@ -1,4 +1,5 @@
 {% extends "layout.html" %}
+{% from "avatar.html" import avatar %}
 {% block title %}Chats - kodzuthon{% endblock %}
 {% block content %}
 <h1>Chats</h1>
@@ -6,7 +7,7 @@
 <ul class="chat-list">
 {% for c in chats %}
   <li>
-    <img class="avatar" alt="" src="{% if c.photo_blob_id %}/media/{{ c.photo_blob_id }}{% else %}/static/avatar.svg{% endif %}">
+    {{ avatar(c.photo_blob_id) }}
     <div>
       <a href="/chats/{{ c.id }}">{{ c.title or c.id }}</a>
       <span class="badge">{{ c.type }}</span>

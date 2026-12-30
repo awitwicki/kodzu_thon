@@ -34,6 +34,13 @@ button[type=submit] { background: var(--accent); color: #0d1520; border-color: v
                 border-bottom: 1px solid var(--line); }
 .avatar { width: 40px; height: 40px; border-radius: 50%; object-fit: cover; flex: none; }
 .avatar.small { width: 28px; height: 28px; }
+.avatar.large { width: 200px; height: 200px; border-radius: 8px; }
+.avatar-link { flex: none; align-self: flex-start; line-height: 0; cursor: zoom-in; }
+.avatar-link:hover .avatar { filter: brightness(1.15); }
+.chat-list .avatar-link { align-self: center; }
+.profile { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; margin-bottom: 12px; }
+.profile > div { flex: 1; min-width: 220px; overflow-wrap: anywhere; }
+.profile h1 { margin-top: 0; }
 .badge { display: inline-block; font-size: 12px; padding: 1px 7px; border-radius: 10px;
          background: var(--note); color: var(--muted); margin-left: 6px; }
 .badge.deleted { background: var(--danger-bg); color: var(--danger); }

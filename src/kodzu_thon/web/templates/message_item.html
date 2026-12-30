@@ -1,8 +1,8 @@
 {# Renders one album: consecutive messages sharing grouped_id (usually a single message). #}
+{% from "avatar.html" import avatar %}
 {% set m = album[0] %}
 <article class="msg{% if m.deleted_at %} deleted{% endif %}" id="m{{ m.id }}">
-  {% set avatar_blob = m.sender_photo_blob_id or m.sender_chat_photo_blob_id %}
-  <img class="avatar small" alt="" src="{% if avatar_blob %}/media/{{ avatar_blob }}{% else %}/static/avatar.svg{% endif %}">
+  {{ avatar(m.sender_photo_blob_id or m.sender_chat_photo_blob_id, "small") }}
   <div class="body">
     <div class="head">
       {% if m.sender_user_id %}
